@@ -2,16 +2,22 @@ package co.cordillera.cancelaciones.web;
 
 import co.cordillera.cancelaciones.servicio.NoEncontradoException;
 import co.cordillera.cancelaciones.servicio.ReglaNegocioException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.util.Map;
 
 @RestControllerAdvice
 public class ManejadorErrores {
+
+    private static final Logger log = LoggerFactory.getLogger(ManejadorErrores.class);
 
     @ExceptionHandler(NoEncontradoException.class)
     public ResponseEntity<Map<String, String>> noEncontrado(NoEncontradoException e) {
@@ -23,14 +29,16 @@ public class ManejadorErrores {
         return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(Map.of("error", e.getMessage()));
     }
 
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<Map<String, String>> invalido(MethodArgumentNotValidException e) {
-        return ResponseEntity.badRequest().body(Map.of("error", "Cuerpo inválido"));
+    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
+            MethodArgumentTypeMismatchException.class})
+    public ResponseEntity<Map<String, String>> invalido(Exception e) {
+        return ResponseEntity.badRequest().body(Map.of("error", "Cuerpo o parámetros inválidos"));
     }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, String>> general(Exception e) {
+        log.error("Error no previsto", e);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(Map.of("error", e.getClass().getSimpleName() + ": " + e.getMessage()));
+                .body(Map.of("error", "Error interno"));
     }
 }
