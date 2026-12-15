@@ -1,9 +1,11 @@
 package co.cordillera.cancelaciones.web;
 
+import co.cordillera.cancelaciones.servicio.ConsultaSaturadaException;
 import co.cordillera.cancelaciones.servicio.NoEncontradoException;
 import co.cordillera.cancelaciones.servicio.ReglaNegocioException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -27,6 +29,14 @@ public class ManejadorErrores {
     @ExceptionHandler(ReglaNegocioException.class)
     public ResponseEntity<Map<String, String>> reglaNegocio(ReglaNegocioException e) {
         return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(Map.of("error", e.getMessage()));
+    }
+
+    @ExceptionHandler(ConsultaSaturadaException.class)
+    public ResponseEntity<Map<String, String>> consultaSaturada(ConsultaSaturadaException e) {
+        log.warn("Consulta rechazada: límite de consultas concurrentes alcanzado");
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(HttpHeaders.RETRY_AFTER, "1")
+                .body(Map.of("error", e.getMessage()));
     }
 
     @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,

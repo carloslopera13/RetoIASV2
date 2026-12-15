@@ -1,6 +1,7 @@
 package co.cordillera.cancelaciones.web;
 
 import co.cordillera.cancelaciones.servicio.ConsultaCancelacionesService;
+import co.cordillera.cancelaciones.servicio.LimiteConsultasConcurrentes;
 import co.cordillera.cancelaciones.web.dto.CancelacionResumen;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -18,8 +19,12 @@ public class PolizaController {
 
     private final ConsultaCancelacionesService consultaService;
 
-    public PolizaController(ConsultaCancelacionesService consultaService) {
+    private final LimiteConsultasConcurrentes limiteConsultas;
+
+    public PolizaController(ConsultaCancelacionesService consultaService,
+                            LimiteConsultasConcurrentes limiteConsultas) {
         this.consultaService = consultaService;
+        this.limiteConsultas = limiteConsultas;
     }
 
     @GetMapping("/{numero}/cancelaciones")
@@ -27,6 +32,6 @@ public class PolizaController {
             @PathVariable String numero,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate desde,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta) {
-        return consultaService.porPoliza(numero, desde, hasta);
+        return limiteConsultas.ejecutar(() -> consultaService.porPoliza(numero, desde, hasta));
     }
 }

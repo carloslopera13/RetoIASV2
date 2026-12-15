@@ -41,5 +41,8 @@ logging:
     level: "%5p [x-request-id=%X{requestId:-}]"
 
 cancelaciones:
+  consulta:
+    max-concurrentes: 5
+    espera-maxima: 1s
   cifrado:
     clave: ${CANCELACIONES_CLAVE_CIFRADO}
