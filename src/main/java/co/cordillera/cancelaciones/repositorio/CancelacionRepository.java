@@ -1,10 +1,15 @@
 package co.cordillera.cancelaciones.repositorio;
 
 import co.cordillera.cancelaciones.dominio.Cancelacion;
+import co.cordillera.cancelaciones.dominio.EstadoCancelacion;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
+import java.util.Collection;
+import java.util.Optional;
 
 public interface CancelacionRepository extends JpaRepository<Cancelacion, String> {
 
@@ -12,4 +17,14 @@ public interface CancelacionRepository extends JpaRepository<Cancelacion, String
     Long siguienteConsecutivo();
 
     boolean existsByVehiculoPlacaAndFechaEfectivaBetween(String placa, LocalDate desde, LocalDate hasta);
+
+    @Query("select c from Cancelacion c join fetch c.vehiculo v join fetch v.poliza where c.id = :id")
+    Optional<Cancelacion> buscarConPoliza(@Param("id") String id);
+
+    @Modifying(flushAutomatically = true)
+    @Query("update Cancelacion c set c.estado = :nuevo, c.referenciaPago = :referencia "
+            + "where c.id = :id and c.estado in :reservables")
+    int reservarPago(@Param("id") String id, @Param("referencia") String referencia,
+                     @Param("nuevo") EstadoCancelacion nuevo,
+                     @Param("reservables") Collection<EstadoCancelacion> reservables);
 }
