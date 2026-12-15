@@ -12,5 +12,5 @@ INSERT INTO vehiculo VALUES ('SNR377', 'FL-420017', 'Chevrolet FRR', 2020, 51100
 INSERT INTO vehiculo VALUES ('TXB150', 'FL-420388', 'JAC N721', 2023, 4380000, NULL, NULL);
 INSERT INTO vehiculo VALUES ('TXB611', 'FL-420388', 'Hyundai HD78', 2019, 3650000, NULL, NULL);
 
-INSERT INTO cancelacion (id, placa, motivo, fecha_solicitud, fecha_efectiva, valor_devolucion, estado)
-VALUES ('C-26-0001', 'GQT418', 'SOLICITUD_TOMADOR', DATE '2026-06-10', DATE '2026-06-10', 2138400, 'PAGADA');
+INSERT INTO cancelacion (id, placa, vigencia_desde, motivo, fecha_solicitud, fecha_efectiva, valor_devolucion, estado)
+VALUES ('C-26-0001', 'GQT418', DATE '2026-03-01', 'SOLICITUD_TOMADOR', DATE '2026-06-10', DATE '2026-06-10', 2138400, 'PAGADA');

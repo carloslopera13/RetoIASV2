@@ -25,6 +25,7 @@ CREATE TABLE vehiculo (
 CREATE TABLE cancelacion (
     id                     VARCHAR(12)  PRIMARY KEY,
     placa                  VARCHAR(6)   NOT NULL REFERENCES vehiculo (placa),
+    vigencia_desde         DATE         NOT NULL,
     motivo                 VARCHAR(25)  NOT NULL,
     fecha_solicitud        DATE         NOT NULL,
     fecha_efectiva         DATE         NOT NULL,
@@ -37,7 +38,8 @@ CREATE TABLE cancelacion (
     cuenta_tipo            VARCHAR(10),
     cuenta_numero          VARCHAR(20),
     referencia_pago        VARCHAR(20),
-    id_transferencia       VARCHAR(30)
+    id_transferencia       VARCHAR(30),
+    CONSTRAINT uk_cancelacion_placa_vigencia UNIQUE (placa, vigencia_desde)
 );
 
 CREATE SEQUENCE seq_cancelacion START WITH 9;

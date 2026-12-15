@@ -1,10 +1,13 @@
 package co.cordillera.cancelaciones.servicio;
 
 import co.cordillera.cancelaciones.dominio.Cancelacion;
+import co.cordillera.cancelaciones.dominio.Motivo;
+import co.cordillera.cancelaciones.dominio.Poliza;
 import co.cordillera.cancelaciones.dominio.Vehiculo;
 import co.cordillera.cancelaciones.repositorio.CancelacionRepository;
 import co.cordillera.cancelaciones.repositorio.VehiculoRepository;
 import co.cordillera.cancelaciones.web.dto.SolicitudCancelacion;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -13,6 +16,8 @@ import java.time.LocalDate;
 
 @Service
 public class CancelacionService {
+
+    private static final int DIAS_PREAVISO_REVOCACION = 10;
 
     private final VehiculoRepository vehiculoRepository;
     private final CancelacionRepository cancelacionRepository;
@@ -30,13 +35,18 @@ public class CancelacionService {
     @Transactional
     public Cancelacion registrar(SolicitudCancelacion solicitud) {
         Vehiculo vehiculo = vehiculoRepository.findById(solicitud.placa())
-                .orElseThrow(() -> new NoEncontradoException("No existe el vehículo " + solicitud.placa()));
+                .orElseThrow(() -> new ReglaNegocioException("No existe el vehículo indicado"));
+        Poliza poliza = vehiculo.getPoliza();
 
         LocalDate fechaSolicitud = LocalDate.now(reloj);
-        LocalDate fechaEfectiva = solicitud.fechaEfectiva() != null ? solicitud.fechaEfectiva() : fechaSolicitud;
+        LocalDate fechaEfectiva = fechaEfectiva(solicitud, fechaSolicitud);
 
-        if (fechaEfectiva.isAfter(vehiculo.getPoliza().getVigenciaHasta())) {
+        if (fechaEfectiva.isBefore(poliza.getVigenciaDesde()) || fechaEfectiva.isAfter(poliza.getVigenciaHasta())) {
             throw new ReglaNegocioException("La fecha efectiva está por fuera de la vigencia de la póliza");
+        }
+        if (cancelacionRepository.existsByVehiculoPlacaAndFechaEfectivaBetween(
+                vehiculo.getPlaca(), poliza.getVigenciaDesde(), poliza.getVigenciaHasta())) {
+            throw new ReglaNegocioException("El vehículo ya tiene una cancelación en esta vigencia");
         }
 
         long valor = calculadora.calcular(vehiculo, fechaEfectiva, solicitud.motivo());
@@ -44,6 +54,23 @@ public class CancelacionService {
                 cancelacionRepository.siguienteConsecutivo());
 
         Cancelacion cancelacion = new Cancelacion(id, vehiculo, solicitud.motivo(), fechaSolicitud, fechaEfectiva, valor);
-        return cancelacionRepository.save(cancelacion);
+        try {
+            return cancelacionRepository.saveAndFlush(cancelacion);
+        } catch (DataIntegrityViolationException e) {
+            throw new ReglaNegocioException("El vehículo ya tiene una cancelación en esta vigencia");
+        }
+    }
+
+    private LocalDate fechaEfectiva(SolicitudCancelacion solicitud, LocalDate fechaSolicitud) {
+        if (solicitud.motivo() == Motivo.REVOCACION_ASEGURADORA) {
+            return fechaSolicitud.plusDays(DIAS_PREAVISO_REVOCACION);
+        }
+        if (solicitud.fechaEfectiva() == null) {
+            return fechaSolicitud;
+        }
+        if (solicitud.fechaEfectiva().isBefore(fechaSolicitud)) {
+            throw new ReglaNegocioException("La fecha efectiva no puede ser anterior a la fecha de solicitud");
+        }
+        return solicitud.fechaEfectiva();
     }
 }

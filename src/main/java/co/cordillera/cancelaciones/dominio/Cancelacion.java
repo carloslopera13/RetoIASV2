@@ -28,6 +28,9 @@ public class Cancelacion {
     @Column(name = "motivo", nullable = false, length = 25)
     private Motivo motivo;
 
+    @Column(name = "vigencia_desde", nullable = false)
+    private LocalDate vigenciaDesde;
+
     @Column(name = "fecha_solicitud", nullable = false)
     private LocalDate fechaSolicitud;
 
@@ -72,11 +75,12 @@ public class Cancelacion {
                        LocalDate fechaEfectiva, Long valorDevolucion) {
         this.id = id;
         this.vehiculo = vehiculo;
+        this.vigenciaDesde = vehiculo.getPoliza().getVigenciaDesde();
         this.motivo = motivo;
         this.fechaSolicitud = fechaSolicitud;
         this.fechaEfectiva = fechaEfectiva;
         this.valorDevolucion = valorDevolucion;
-        this.estado = EstadoCancelacion.CALCULADA;
+        this.estado = valorDevolucion == 0 ? EstadoCancelacion.CERRADA : EstadoCancelacion.CALCULADA;
     }
 
     public void registrarBeneficiario(String tipoDocumento, String documento, String nombre,
@@ -103,6 +107,7 @@ public class Cancelacion {
     public String getId() { return id; }
     public Vehiculo getVehiculo() { return vehiculo; }
     public Motivo getMotivo() { return motivo; }
+    public LocalDate getVigenciaDesde() { return vigenciaDesde; }
     public LocalDate getFechaSolicitud() { return fechaSolicitud; }
     public LocalDate getFechaEfectiva() { return fechaEfectiva; }
     public Long getValorDevolucion() { return valorDevolucion; }

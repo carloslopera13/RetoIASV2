@@ -1,6 +1,7 @@
 package co.cordillera.cancelaciones.servicio;
 
 import co.cordillera.cancelaciones.dominio.Cancelacion;
+import co.cordillera.cancelaciones.dominio.EstadoCancelacion;
 import co.cordillera.cancelaciones.integracion.PagosRedClient;
 import co.cordillera.cancelaciones.integracion.PagosRedException;
 import co.cordillera.cancelaciones.integracion.TransferenciaRequest;
@@ -29,6 +30,9 @@ public class DevolucionService {
     public Cancelacion pagar(String idCancelacion, SolicitudDevolucion solicitud) {
         Cancelacion cancelacion = cancelacionRepository.findById(idCancelacion)
                 .orElseThrow(() -> new NoEncontradoException("No existe la cancelación " + idCancelacion));
+        if (cancelacion.getEstado() == EstadoCancelacion.CERRADA) {
+            throw new ReglaNegocioException("La cancelación está cerrada sin devolución");
+        }
 
         cancelacion.registrarBeneficiario(
                 solicitud.beneficiario().tipoDocumento(), solicitud.beneficiario().numeroDocumento(),
