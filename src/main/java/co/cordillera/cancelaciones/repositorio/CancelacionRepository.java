@@ -2,6 +2,7 @@ package co.cordillera.cancelaciones.repositorio;
 
 import co.cordillera.cancelaciones.dominio.Cancelacion;
 import co.cordillera.cancelaciones.dominio.EstadoCancelacion;
+import co.cordillera.cancelaciones.web.dto.CancelacionResumen;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -9,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 public interface CancelacionRepository extends JpaRepository<Cancelacion, String> {
@@ -27,4 +29,15 @@ public interface CancelacionRepository extends JpaRepository<Cancelacion, String
     int reservarPago(@Param("id") String id, @Param("referencia") String referencia,
                      @Param("nuevo") EstadoCancelacion nuevo,
                      @Param("reservables") Collection<EstadoCancelacion> reservables);
+
+    @Query("select new co.cordillera.cancelaciones.web.dto.CancelacionResumen("
+            + "c.id, v.placa, c.motivo, c.fechaSolicitud, c.fechaEfectiva, c.valorDevolucion, c.estado) "
+            + "from Cancelacion c join c.vehiculo v "
+            + "where v.poliza.numero = :numero "
+            + "and (:desde is null or c.fechaSolicitud >= :desde) "
+            + "and (:hasta is null or c.fechaSolicitud <= :hasta) "
+            + "order by c.fechaSolicitud, c.id")
+    List<CancelacionResumen> resumenPorPoliza(@Param("numero") String numero,
+                                              @Param("desde") LocalDate desde,
+                                              @Param("hasta") LocalDate hasta);
 }

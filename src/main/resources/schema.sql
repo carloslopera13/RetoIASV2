@@ -42,4 +42,7 @@ CREATE TABLE cancelacion (
     CONSTRAINT uk_cancelacion_placa_vigencia UNIQUE (placa, vigencia_desde)
 );
 
+CREATE INDEX idx_vehiculo_poliza ON vehiculo (poliza_numero);
+CREATE INDEX idx_cancelacion_placa_fecha_solicitud ON cancelacion (placa, fecha_solicitud);
+
 CREATE SEQUENCE seq_cancelacion START WITH 9;
