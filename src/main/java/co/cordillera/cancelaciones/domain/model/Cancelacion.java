@@ -1,74 +1,60 @@
 package co.cordillera.cancelaciones.domain.model;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
-import jakarta.persistence.FetchType;
-import jakarta.persistence.Id;
-import jakarta.persistence.JoinColumn;
-import jakarta.persistence.ManyToOne;
-import jakarta.persistence.Table;
 
 import java.time.LocalDate;
 
-@Entity
-@Table(name = "cancelacion")
 public class Cancelacion {
 
-    @Id
-    @Column(name = "id", length = 12)
     private String id;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "placa")
     private Vehiculo vehiculo;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "motivo", nullable = false, length = 25)
     private Motivo motivo;
 
-    @Column(name = "vigencia_desde", nullable = false)
     private LocalDate vigenciaDesde;
 
-    @Column(name = "fecha_solicitud", nullable = false)
     private LocalDate fechaSolicitud;
 
-    @Column(name = "fecha_efectiva", nullable = false)
     private LocalDate fechaEfectiva;
 
-    @Column(name = "valor_devolucion")
     private Long valorDevolucion;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "estado", nullable = false, length = 12)
     private EstadoCancelacion estado;
 
-    @Column(name = "beneficiario_tipo_doc", length = 3)
     private String beneficiarioTipoDocumento;
 
-    @Column(name = "beneficiario_documento", length = 128)
     private String beneficiarioDocumento;
 
-    @Column(name = "beneficiario_nombre")
     private String beneficiarioNombre;
 
-    @Column(name = "cuenta_banco", length = 40)
     private String cuentaBanco;
 
-    @Column(name = "cuenta_tipo", length = 10)
     private String cuentaTipo;
 
-    @Column(name = "cuenta_numero", length = 128)
     private String cuentaNumero;
 
-    @Column(name = "referencia_pago", length = 20)
     private String referenciaPago;
 
-    @Column(name = "id_transferencia", length = 30)
     private String idTransferencia;
 
-    protected Cancelacion() {
+    private Cancelacion() {
+    }
+
+    public static Cancelacion reconstruir(String id, Vehiculo vehiculo, Motivo motivo, LocalDate vigenciaDesde,
+                                          LocalDate fechaSolicitud, LocalDate fechaEfectiva, Long valorDevolucion,
+                                          EstadoCancelacion estado, String referenciaPago, String idTransferencia) {
+        Cancelacion c = new Cancelacion();
+        c.id = id;
+        c.vehiculo = vehiculo;
+        c.motivo = motivo;
+        c.vigenciaDesde = vigenciaDesde;
+        c.fechaSolicitud = fechaSolicitud;
+        c.fechaEfectiva = fechaEfectiva;
+        c.valorDevolucion = valorDevolucion;
+        c.estado = estado;
+        c.referenciaPago = referenciaPago;
+        c.idTransferencia = idTransferencia;
+        return c;
     }
 
     public Cancelacion(String id, Vehiculo vehiculo, Motivo motivo, LocalDate fechaSolicitud,

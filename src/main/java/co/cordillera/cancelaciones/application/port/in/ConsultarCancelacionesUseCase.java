@@ -1,9 +1,9 @@
 package co.cordillera.cancelaciones.application.port.in;
 
 import java.time.LocalDate;
-import java.util.List;
+import reactor.core.publisher.Flux;
 
 public interface ConsultarCancelacionesUseCase {
 
-    List<CancelacionResumenVista> porPoliza(String numeroPoliza, LocalDate desde, LocalDate hasta);
+    Flux<CancelacionResumenVista> porPoliza(String numeroPoliza, LocalDate desde, LocalDate hasta);
 }

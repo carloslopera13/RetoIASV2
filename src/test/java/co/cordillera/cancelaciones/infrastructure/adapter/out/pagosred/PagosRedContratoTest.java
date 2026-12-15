@@ -9,35 +9,34 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.boot.web.client.RestTemplateBuilder;
-import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
-import org.springframework.util.LinkedMultiValueMap;
-import org.springframework.web.client.HttpClientErrorException;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import org.springframework.web.reactive.function.BodyInserters;
+import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
 
-import java.time.Clock;
 import java.time.Duration;
-import java.util.Map;
-import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
-/**
- * Prueba de contrato (REQ-026): el PagosRedClient real contra el simulador que reproduce el contrato de PagosRed.
- */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class PagosRedContratoTest {
+
+    private static final String REFERENCIA_504 = "T504C260105";
+    private static final String REFERENCIA_LENTA = "TLENC260106";
 
     @LocalServerPort
     private int puerto;
 
     @Autowired
-    private RestTemplateBuilder builder;
+    private WebClient.Builder builder;
+
+    @Autowired
+    private WebTestClient http;
 
     @Autowired
     private PagosRedSimuladorController simulador;
@@ -48,139 +47,144 @@ class PagosRedContratoTest {
     void preparar() {
         simulador.reiniciar();
         cliente = new PagosRedClient(builder, urlSimulador(), "cancelaciones-autos", "", Duration.ofMillis(500),
-                Duration.ofMillis(1500), Clock.systemUTC());
+                Duration.ofMillis(1500));
     }
 
     @Test
     void debeCrearLaTransferenciaEnProceso_cuandoLaReferenciaEsNueva() {
         SolicitudTransferencia solicitud = transferencia("DEVC260101");
 
-        ResultadoTransferencia resultado = cliente.transferir(solicitud);
+        Mono<ResultadoTransferencia> resultado = cliente.transferir(solicitud);
 
-        assertThat(resultado.tipo()).isEqualTo(ResultadoTransferencia.Tipo.CONFIRMADA);
-        assertThat(resultado.transferencia().idTransferencia()).startsWith("TR-");
-        assertThat(resultado.transferencia().estado()).isEqualTo("EN_PROCESO");
-        assertThat(resultado.transferencia().referencia()).isEqualTo("DEVC260101");
+        StepVerifier.create(resultado)
+                .assertNext(r -> {
+                    assertThat(r.tipo()).isEqualTo(ResultadoTransferencia.Tipo.CONFIRMADA);
+                    assertThat(r.transferencia().idTransferencia()).startsWith("TR-");
+                    assertThat(r.transferencia().estado()).isEqualTo("EN_PROCESO");
+                    assertThat(r.transferencia().referencia()).isEqualTo("DEVC260101");
+                })
+                .verifyComplete();
     }
 
     @Test
     void debeDevolverLaTransferenciaExistenteSinDuplicar_cuandoLaReferenciaSeRepite() {
-        TransferenciaConfirmada primera = cliente.transferir(transferencia("DEVC260102")).transferencia();
+        Mono<String> primeraYRepetida = cliente.transferir(transferencia("DEVC260102"))
+                .map(r -> r.transferencia().idTransferencia())
+                .flatMap(primera -> cliente.transferir(transferencia("DEVC260102"))
+                        .map(r -> r.tipo() + ":" + (primera.equals(r.transferencia().idTransferencia()))));
 
-        ResultadoTransferencia repetida = cliente.transferir(transferencia("DEVC260102"));
+        StepVerifier.create(primeraYRepetida).expectNext("CONFIRMADA:true").verifyComplete();
 
-        assertThat(repetida.tipo()).isEqualTo(ResultadoTransferencia.Tipo.CONFIRMADA);
-        assertThat(repetida.transferencia().idTransferencia()).isEqualTo(primera.idTransferencia());
         assertThat(simulador.transferenciasRegistradas("DEVC260102")).isEqualTo(1);
     }
 
     @Test
     void debeQuedarInciertaYLuegoEncontrarUnaSola_cuandoPagosRedResponde504TrasRegistrarla() {
-        SolicitudTransferencia solicitud = transferencia(PagosRedSimuladorControllerModos.REFERENCIA_504);
+        SolicitudTransferencia solicitud = transferencia(REFERENCIA_504);
+        AtomicReference<String> encontrada = new AtomicReference<>();
 
-        ResultadoTransferencia resultado = cliente.transferir(solicitud);
+        StepVerifier.create(cliente.transferir(solicitud))
+                .assertNext(r -> assertThat(r.tipo()).isEqualTo(ResultadoTransferencia.Tipo.INCIERTA))
+                .verifyComplete();
 
-        assertThat(resultado.tipo()).isEqualTo(ResultadoTransferencia.Tipo.INCIERTA);
-        Optional<TransferenciaConfirmada> encontrada = cliente.buscarPorReferencia(solicitud.referencia());
-        assertThat(encontrada).isPresent();
-        assertThat(cliente.transferir(solicitud).transferencia().idTransferencia())
-                .isEqualTo(encontrada.get().idTransferencia());
+        StepVerifier.create(cliente.buscarPorReferencia(solicitud.referencia()))
+                .assertNext(t -> encontrada.set(t.idTransferencia()))
+                .verifyComplete();
+        StepVerifier.create(cliente.transferir(solicitud))
+                .assertNext(r -> assertThat(r.transferencia().idTransferencia()).isEqualTo(encontrada.get()))
+                .verifyComplete();
         assertThat(simulador.transferenciasRegistradas(solicitud.referencia())).isEqualTo(1);
     }
 
     @Test
     void debeCortarAlTimeoutDeLecturaYLuegoEncontrarlaPorReferencia_cuandoPagosRedTarda() {
-        SolicitudTransferencia solicitud = transferencia(PagosRedSimuladorControllerModos.REFERENCIA_LENTA);
+        SolicitudTransferencia solicitud = transferencia(REFERENCIA_LENTA);
         long inicio = System.nanoTime();
 
-        ResultadoTransferencia resultado = cliente.transferir(solicitud);
+        StepVerifier.create(cliente.transferir(solicitud))
+                .assertNext(r -> assertThat(r.tipo()).isEqualTo(ResultadoTransferencia.Tipo.INCIERTA))
+                .verifyComplete();
 
-        long milisegundos = Duration.ofNanos(System.nanoTime() - inicio).toMillis();
-        assertThat(resultado.tipo()).isEqualTo(ResultadoTransferencia.Tipo.INCIERTA);
-        assertThat(milisegundos).isLessThan(2_000);
-        assertThat(cliente.buscarPorReferencia(solicitud.referencia())).isPresent();
+        assertThat(Duration.ofNanos(System.nanoTime() - inicio).toMillis()).isLessThan(2_000);
+        StepVerifier.create(cliente.buscarPorReferencia(solicitud.referencia())).expectNextCount(1).verifyComplete();
     }
 
     @Test
-    void debeDevolverListaVacia_cuandoLaReferenciaNoExiste() {
+    void debeDevolverVacio_cuandoLaReferenciaNoExiste() {
         String referencia = "DEVNOEXISTE";
 
-        Optional<TransferenciaConfirmada> encontrada = cliente.buscarPorReferencia(referencia);
+        Mono<TransferenciaConfirmada> encontrada = cliente.buscarPorReferencia(referencia);
 
-        assertThat(encontrada).isEmpty();
+        StepVerifier.create(encontrada).verifyComplete();
     }
 
     @Test
     void debePedirUnSoloToken_cuandoSeHacenVariasTransferencias() {
-        for (int i = 0; i < 12; i++) {
-            cliente.transferir(transferencia("DEVTOKEN" + i));
-        }
+        Flux<ResultadoTransferencia> transferencias = Flux.range(0, 12)
+                .concatMap(i -> cliente.transferir(transferencia("DEVTOKEN" + i)));
 
-        int tokens = simulador.solicitudesTokenUltimoMinuto();
+        StepVerifier.create(transferencias).expectNextCount(12).verifyComplete();
 
-        assertThat(tokens).isEqualTo(1);
+        assertThat(simulador.solicitudesTokenUltimoMinuto()).isEqualTo(1);
     }
 
     @Test
     void debeResponder429ConRetryAfter_cuandoSePidenMasDeDiezTokensEnUnMinuto() {
-        RestTemplate http = builder.build();
-        for (int i = 0; i < 10; i++) {
-            http.postForEntity(urlSimulador() + "/oauth/token", formularioToken(), Map.class);
-        }
+        agotarTokens();
 
-        HttpClientErrorException error = catchThrowableOfType(
-                () -> http.postForEntity(urlSimulador() + "/oauth/token", formularioToken(), Map.class),
-                HttpClientErrorException.class);
+        var respuesta = pedirToken();
 
-        assertThat(error.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
-        assertThat(error.getResponseHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("60");
+        respuesta.expectStatus().isEqualTo(429).expectHeader().valueEquals(HttpHeaders.RETRY_AFTER, "60");
     }
 
     @Test
     void debeQuedarInciertaSinReintentar_cuandoElTokenRecibe429() {
-        RestTemplate http = builder.build();
-        for (int i = 0; i < 10; i++) {
-            http.postForEntity(urlSimulador() + "/oauth/token", formularioToken(), Map.class);
-        }
+        agotarTokens();
 
-        ResultadoTransferencia resultado = cliente.transferir(transferencia("DEVC260103"));
+        Mono<ResultadoTransferencia> resultado = cliente.transferir(transferencia("DEVC260103"));
 
-        assertThat(resultado.tipo()).isEqualTo(ResultadoTransferencia.Tipo.INCIERTA);
+        StepVerifier.create(resultado)
+                .assertNext(r -> assertThat(r.tipo()).isEqualTo(ResultadoTransferencia.Tipo.INCIERTA))
+                .verifyComplete();
         assertThat(simulador.transferenciasRegistradas("DEVC260103")).isZero();
     }
 
     @Test
     void debeResponder401_cuandoNoSeEnviaBearer() {
-        RestTemplate http = builder.build();
-        HttpHeaders cabeceras = new HttpHeaders();
-        cabeceras.setContentType(MediaType.APPLICATION_JSON);
+        SolicitudTransferencia solicitud = transferencia("DEVC260104");
 
-        HttpClientErrorException error = catchThrowableOfType(() -> http.postForEntity(
-                urlSimulador() + "/v1/transferencias", new HttpEntity<>(transferencia("DEVC260104"), cabeceras),
-                Map.class), HttpClientErrorException.class);
+        var respuesta = http.post().uri("/simulador/pagosred/v1/transferencias")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue(TransferenciaRequest.de(solicitud)).exchange();
 
-        assertThat(error.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        respuesta.expectStatus().isUnauthorized();
     }
 
     @Test
     void debeQuedarRechazada_cuandoLaReferenciaPasaDeVeinteCaracteres() {
         SolicitudTransferencia solicitud = transferencia("DEV123456789012345678");
 
-        ResultadoTransferencia resultado = cliente.transferir(solicitud);
+        Mono<ResultadoTransferencia> resultado = cliente.transferir(solicitud);
 
-        assertThat(resultado.tipo()).isEqualTo(ResultadoTransferencia.Tipo.RECHAZADA);
+        StepVerifier.create(resultado)
+                .assertNext(r -> assertThat(r.tipo()).isEqualTo(ResultadoTransferencia.Tipo.RECHAZADA))
+                .verifyComplete();
+    }
+
+    private void agotarTokens() {
+        for (int i = 0; i < 10; i++) {
+            pedirToken().expectStatus().isOk();
+        }
+    }
+
+    private WebTestClient.ResponseSpec pedirToken() {
+        return http.post().uri("/simulador/pagosred/oauth/token")
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .body(BodyInserters.fromFormData("grant_type", "client_credentials"))
+                .exchange();
     }
 
     private String urlSimulador() {
         return "http://localhost:" + puerto + "/simulador/pagosred";
-    }
-
-    private static HttpEntity<LinkedMultiValueMap<String, String>> formularioToken() {
-        HttpHeaders cabeceras = new HttpHeaders();
-        cabeceras.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
-        LinkedMultiValueMap<String, String> formulario = new LinkedMultiValueMap<>();
-        formulario.add("grant_type", "client_credentials");
-        return new HttpEntity<>(formulario, cabeceras);
     }
 
     private static SolicitudTransferencia transferencia(String referencia) {
@@ -188,10 +192,5 @@ class PagosRedContratoTest {
                 new SolicitudTransferencia.Beneficiario("CC", "1036625417", "Mariana Ospina Vélez"),
                 new SolicitudTransferencia.Cuenta("Banco de Bogota", "ahorros", "48127730915"),
                 1_000_000L, "Devolucion prima AU-310045");
-    }
-
-    private static final class PagosRedSimuladorControllerModos {
-        static final String REFERENCIA_504 = "T504C260105";
-        static final String REFERENCIA_LENTA = "TLENC260106";
     }
 }

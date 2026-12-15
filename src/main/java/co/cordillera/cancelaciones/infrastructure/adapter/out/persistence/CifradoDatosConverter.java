@@ -1,7 +1,5 @@
 package co.cordillera.cancelaciones.infrastructure.adapter.out.persistence;
 
-import jakarta.persistence.AttributeConverter;
-import jakarta.persistence.Converter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -19,8 +17,7 @@ import java.util.Base64;
  * Formato guardado: Base64(IV de 12 bytes + texto cifrado con etiqueta de 128 bits).
  */
 @Component
-@Converter
-public class CifradoDatosConverter implements AttributeConverter<String, String> {
+public class CifradoDatosConverter {
 
     private static final String TRANSFORMACION = "AES/GCM/NoPadding";
     private static final int LONGITUD_IV = 12;
@@ -37,7 +34,6 @@ public class CifradoDatosConverter implements AttributeConverter<String, String>
         this.clave = new SecretKeySpec(bytes, "AES");
     }
 
-    @Override
     public String convertToDatabaseColumn(String valor) {
         if (valor == null) {
             return null;
@@ -55,7 +51,6 @@ public class CifradoDatosConverter implements AttributeConverter<String, String>
         }
     }
 
-    @Override
     public String convertToEntityAttribute(String columna) {
         if (columna == null) {
             return null;

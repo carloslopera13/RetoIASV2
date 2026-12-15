@@ -13,6 +13,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import reactor.core.publisher.Mono;
+
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.LinkedHashMap;
@@ -55,14 +58,14 @@ public class PagosRedSimuladorController {
     }
 
     @PostMapping("/v1/transferencias")
-    public ResponseEntity<Map<String, Object>> transferir(
+    public Mono<ResponseEntity<Map<String, Object>>> transferir(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String autorizacion,
-            @RequestBody(required = false) Map<String, Object> cuerpo) throws InterruptedException {
+            @RequestBody(required = false) Map<String, Object> cuerpo) {
         if (!conBearer(autorizacion)) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+            return Mono.just(ResponseEntity.status(HttpStatus.UNAUTHORIZED).build());
         }
         if (!cuerpoValido(cuerpo)) {
-            return ResponseEntity.badRequest().body(Map.of("error", "cuerpo invalido"));
+            return Mono.just(ResponseEntity.badRequest().body(Map.of("error", "cuerpo invalido")));
         }
         String referencia = (String) cuerpo.get("referencia");
         Map<String, Object> nueva = new LinkedHashMap<>();
@@ -72,15 +75,15 @@ public class PagosRedSimuladorController {
         nueva.put("valor", cuerpo.get("valor"));
         Map<String, Object> existente = transferenciasPorReferencia.putIfAbsent(referencia, Map.copyOf(nueva));
         if (existente != null) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(existente);
+            return Mono.just(ResponseEntity.status(HttpStatus.CONFLICT).body(existente));
         }
         if (referencia.startsWith(PREFIJO_504)) {
-            return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT).build();
+            return Mono.just(ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT).build());
         }
         if (referencia.startsWith(PREFIJO_LENTA)) {
-            Thread.sleep(LATENCIA_LENTA_MS);
+            return Mono.delay(Duration.ofMillis(LATENCIA_LENTA_MS)).thenReturn(ResponseEntity.status(HttpStatus.CREATED).body(nueva));
         }
-        return ResponseEntity.status(HttpStatus.CREATED).body(nueva);
+        return Mono.just(ResponseEntity.status(HttpStatus.CREATED).body(nueva));
     }
 
     @GetMapping("/v1/transferencias")

@@ -10,16 +10,17 @@ import co.cordillera.cancelaciones.application.port.out.VehiculoRepositoryPort;
 import co.cordillera.cancelaciones.domain.exception.ReglaNegocioException;
 import co.cordillera.cancelaciones.domain.service.CalculadoraDevolucion;
 import co.cordillera.cancelaciones.application.port.in.RegistrarCancelacionCommand;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.Optional;
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -45,15 +46,21 @@ class CancelacionServiceTest {
     private final VehiculoRepositoryPort vehiculoRepository = mock(VehiculoRepositoryPort.class);
     private final CancelacionRepositoryPort cancelacionRepository = mock(CancelacionRepositoryPort.class);
 
+    @BeforeEach
+    void sinCancelacionPrevia() {
+        when(cancelacionRepository.existsByVehiculoPlacaAndFechaEfectivaBetween(anyString(), any(), any()))
+                .thenReturn(Mono.just(false));
+    }
+
     private CancelacionService servicioEn(LocalDate fechaSolicitud) {
         Clock reloj = Clock.fixed(fechaSolicitud.atStartOfDay(BOGOTA).toInstant(), BOGOTA);
-        when(cancelacionRepository.siguienteConsecutivo()).thenReturn(9L);
-        when(cancelacionRepository.guardar(any(Cancelacion.class))).thenAnswer(i -> i.getArgument(0));
+        when(cancelacionRepository.siguienteConsecutivo()).thenReturn(Mono.just(9L));
+        when(cancelacionRepository.guardar(any(Cancelacion.class))).thenAnswer(i -> Mono.just(i.getArgument(0)));
         return new CancelacionService(vehiculoRepository, cancelacionRepository, new CalculadoraDevolucion(), reloj);
     }
 
     private void existe(Vehiculo vehiculo) {
-        when(vehiculoRepository.buscarPorPlaca(vehiculo.getPlaca())).thenReturn(Optional.of(vehiculo));
+        when(vehiculoRepository.buscarPorPlaca(vehiculo.getPlaca())).thenReturn(Mono.just(vehiculo));
     }
 
     @Test
@@ -61,11 +68,13 @@ class CancelacionServiceTest {
         existe(new Vehiculo("JNV562", AU_310392, "Kia Picanto Zenith", 2022, 1_642_500L, "PTD", LocalDate.of(2026, 8, 3)));
         CancelacionService servicio = servicioEn(LocalDate.of(2026, 11, 20));
 
-        Cancelacion resultado = servicio.registrar(new RegistrarCancelacionCommand("JNV562", Motivo.SOLICITUD_TOMADOR, null));
+        Mono<Cancelacion> resultado = servicio.registrar(new RegistrarCancelacionCommand("JNV562", Motivo.SOLICITUD_TOMADOR, null));
 
-        assertThat(resultado.getValorDevolucion()).isZero();
-        assertThat(resultado.getEstado()).isEqualTo(EstadoCancelacion.CERRADA);
-        assertThat(resultado.getFechaEfectiva()).isEqualTo(LocalDate.of(2026, 11, 20));
+        StepVerifier.create(resultado).assertNext(cancelacion -> {
+            assertThat(cancelacion.getValorDevolucion()).isZero();
+            assertThat(cancelacion.getEstado()).isEqualTo(EstadoCancelacion.CERRADA);
+            assertThat(cancelacion.getFechaEfectiva()).isEqualTo(LocalDate.of(2026, 11, 20));
+        }).verifyComplete();
     }
 
     @Test
@@ -73,10 +82,10 @@ class CancelacionServiceTest {
         existe(new Vehiculo("LDK907", AU_311208, "Volkswagen T-Cross Comfortline", 2023, 2_920_000L, "PPD", LocalDate.of(2026, 9, 12)));
         CancelacionService servicio = servicioEn(LocalDate.of(2026, 11, 25));
 
-        Throwable error = catchThrowable(() -> servicio.registrar(
-                new RegistrarCancelacionCommand("LDK907", Motivo.SOLICITUD_TOMADOR, LocalDate.of(2026, 11, 1))));
+        Mono<Cancelacion> resultado = servicio.registrar(
+                new RegistrarCancelacionCommand("LDK907", Motivo.SOLICITUD_TOMADOR, LocalDate.of(2026, 11, 1)));
 
-        assertThat(error).isInstanceOf(ReglaNegocioException.class);
+        StepVerifier.create(resultado).expectError(ReglaNegocioException.class).verify();
         verify(cancelacionRepository, never()).guardar(any());
     }
 
@@ -85,12 +94,14 @@ class CancelacionServiceTest {
         existe(new Vehiculo("SNR204", FL_420017, "International HV613", 2021, 9_855_000L, null, null));
         CancelacionService servicio = servicioEn(LocalDate.of(2026, 11, 18));
 
-        Cancelacion resultado = servicio.registrar(
+        Mono<Cancelacion> resultado = servicio.registrar(
                 new RegistrarCancelacionCommand("SNR204", Motivo.REVOCACION_ASEGURADORA, LocalDate.of(2026, 11, 18)));
 
-        assertThat(resultado.getFechaEfectiva()).isEqualTo(LocalDate.of(2026, 11, 28));
-        assertThat(resultado.getValorDevolucion()).isEqualTo(1_755_000L);
-        assertThat(resultado.getEstado()).isEqualTo(EstadoCancelacion.CALCULADA);
+        StepVerifier.create(resultado).assertNext(cancelacion -> {
+            assertThat(cancelacion.getFechaEfectiva()).isEqualTo(LocalDate.of(2026, 11, 28));
+            assertThat(cancelacion.getValorDevolucion()).isEqualTo(1_755_000L);
+            assertThat(cancelacion.getEstado()).isEqualTo(EstadoCancelacion.CALCULADA);
+        }).verifyComplete();
     }
 
     @Test
@@ -98,10 +109,12 @@ class CancelacionServiceTest {
         existe(new Vehiculo("SNR377", FL_420017, "Chevrolet FRR", 2020, 5_110_000L, "HURTO", LocalDate.of(2026, 10, 2)));
         CancelacionService servicio = servicioEn(LocalDate.of(2026, 11, 3));
 
-        Cancelacion resultado = servicio.registrar(new RegistrarCancelacionCommand("SNR377", Motivo.SOLICITUD_TOMADOR, null));
+        Mono<Cancelacion> resultado = servicio.registrar(new RegistrarCancelacionCommand("SNR377", Motivo.SOLICITUD_TOMADOR, null));
 
-        assertThat(resultado.getValorDevolucion()).isZero();
-        assertThat(resultado.getEstado()).isEqualTo(EstadoCancelacion.CERRADA);
+        StepVerifier.create(resultado).assertNext(cancelacion -> {
+            assertThat(cancelacion.getValorDevolucion()).isZero();
+            assertThat(cancelacion.getEstado()).isEqualTo(EstadoCancelacion.CERRADA);
+        }).verifyComplete();
     }
 
     @Test
@@ -109,26 +122,28 @@ class CancelacionServiceTest {
         existe(new Vehiculo("TXB150", FL_420388, "JAC N721", 2023, 4_380_000L, null, null));
         CancelacionService servicio = servicioEn(LocalDate.of(2026, 11, 10));
 
-        Cancelacion resultado = servicio.registrar(
+        Mono<Cancelacion> resultado = servicio.registrar(
                 new RegistrarCancelacionCommand("TXB150", Motivo.SOLICITUD_TOMADOR, LocalDate.of(2026, 12, 1)));
 
-        assertThat(resultado.getFechaSolicitud()).isEqualTo(LocalDate.of(2026, 11, 10));
-        assertThat(resultado.getFechaEfectiva()).isEqualTo(LocalDate.of(2026, 12, 1));
-        assertThat(resultado.getValorDevolucion()).isEqualTo(2_116_800L);
-        assertThat(resultado.getEstado()).isEqualTo(EstadoCancelacion.CALCULADA);
+        StepVerifier.create(resultado).assertNext(cancelacion -> {
+            assertThat(cancelacion.getFechaSolicitud()).isEqualTo(LocalDate.of(2026, 11, 10));
+            assertThat(cancelacion.getFechaEfectiva()).isEqualTo(LocalDate.of(2026, 12, 1));
+            assertThat(cancelacion.getValorDevolucion()).isEqualTo(2_116_800L);
+            assertThat(cancelacion.getEstado()).isEqualTo(EstadoCancelacion.CALCULADA);
+        }).verifyComplete();
     }
 
     @Test
     void rechazaUnaSegundaCancelacionEnLaMismaVigencia_C26_0007() {
         existe(new Vehiculo("GQT418", AU_310045, "Toyota Corolla Cross XEI", 2024, 3_285_000L, null, null));
         when(cancelacionRepository.existsByVehiculoPlacaAndFechaEfectivaBetween(
-                "GQT418", LocalDate.of(2026, 3, 1), LocalDate.of(2027, 2, 28))).thenReturn(true);
+                "GQT418", LocalDate.of(2026, 3, 1), LocalDate.of(2027, 2, 28))).thenReturn(Mono.just(true));
         CancelacionService servicio = servicioEn(LocalDate.of(2026, 11, 26));
 
-        Throwable error = catchThrowable(() -> servicio.registrar(
-                new RegistrarCancelacionCommand("GQT418", Motivo.SOLICITUD_TOMADOR, null)));
+        Mono<Cancelacion> resultado = servicio.registrar(
+                new RegistrarCancelacionCommand("GQT418", Motivo.SOLICITUD_TOMADOR, null));
 
-        assertThat(error).isInstanceOf(ReglaNegocioException.class);
+        StepVerifier.create(resultado).expectError(ReglaNegocioException.class).verify();
         verify(cancelacionRepository, never()).guardar(any());
     }
 
@@ -137,23 +152,25 @@ class CancelacionServiceTest {
         existe(new Vehiculo("TXB611", FL_420388, "Hyundai HD78", 2019, 3_650_000L, null, null));
         CancelacionService servicio = servicioEn(LocalDate.of(2026, 11, 27));
 
-        Cancelacion resultado = servicio.registrar(new RegistrarCancelacionCommand("TXB611", Motivo.REVOCACION_ASEGURADORA, null));
+        Mono<Cancelacion> resultado = servicio.registrar(new RegistrarCancelacionCommand("TXB611", Motivo.REVOCACION_ASEGURADORA, null));
 
-        assertThat(resultado.getFechaEfectiva()).isEqualTo(LocalDate.of(2026, 12, 7));
-        assertThat(resultado.getValorDevolucion()).isEqualTo(1_900_000L);
-        assertThat(resultado.getEstado()).isEqualTo(EstadoCancelacion.CALCULADA);
-        assertThat(resultado.getId()).isEqualTo("C-26-0009");
+        StepVerifier.create(resultado).assertNext(cancelacion -> {
+            assertThat(cancelacion.getFechaEfectiva()).isEqualTo(LocalDate.of(2026, 12, 7));
+            assertThat(cancelacion.getValorDevolucion()).isEqualTo(1_900_000L);
+            assertThat(cancelacion.getEstado()).isEqualTo(EstadoCancelacion.CALCULADA);
+            assertThat(cancelacion.getId()).isEqualTo("C-26-0009");
+        }).verifyComplete();
     }
 
     @Test
     void rechazaConReglaDeNegocioUnaPlacaInexistente() {
-        when(vehiculoRepository.buscarPorPlaca(anyString())).thenReturn(Optional.empty());
+        when(vehiculoRepository.buscarPorPlaca(anyString())).thenReturn(Mono.empty());
         CancelacionService servicio = servicioEn(LocalDate.of(2026, 11, 27));
 
-        Throwable error = catchThrowable(() -> servicio.registrar(
-                new RegistrarCancelacionCommand("ZZZ999", Motivo.SOLICITUD_TOMADOR, null)));
+        Mono<Cancelacion> resultado = servicio.registrar(
+                new RegistrarCancelacionCommand("ZZZ999", Motivo.SOLICITUD_TOMADOR, null));
 
-        assertThat(error).isInstanceOf(ReglaNegocioException.class);
+        StepVerifier.create(resultado).expectError(ReglaNegocioException.class).verify();
     }
 
     @Test
@@ -161,10 +178,10 @@ class CancelacionServiceTest {
         existe(new Vehiculo("TXB150", FL_420388, "JAC N721", 2023, 4_380_000L, null, null));
         CancelacionService servicio = servicioEn(LocalDate.of(2026, 11, 10));
 
-        Throwable error = catchThrowable(() -> servicio.registrar(
-                new RegistrarCancelacionCommand("TXB150", Motivo.SOLICITUD_TOMADOR, LocalDate.of(2027, 6, 15))));
+        Mono<Cancelacion> resultado = servicio.registrar(
+                new RegistrarCancelacionCommand("TXB150", Motivo.SOLICITUD_TOMADOR, LocalDate.of(2027, 6, 15)));
 
-        assertThat(error).isInstanceOf(ReglaNegocioException.class);
+        StepVerifier.create(resultado).expectError(ReglaNegocioException.class).verify();
     }
 
     @Test
@@ -172,10 +189,10 @@ class CancelacionServiceTest {
         existe(new Vehiculo("SNR204", FL_420017, "International HV613", 2021, 9_855_000L, null, null));
         CancelacionService servicio = servicioEn(LocalDate.of(2027, 1, 25));
 
-        Throwable error = catchThrowable(() -> servicio.registrar(
-                new RegistrarCancelacionCommand("SNR204", Motivo.REVOCACION_ASEGURADORA, null)));
+        Mono<Cancelacion> resultado = servicio.registrar(
+                new RegistrarCancelacionCommand("SNR204", Motivo.REVOCACION_ASEGURADORA, null));
 
-        assertThat(error).isInstanceOf(ReglaNegocioException.class);
+        StepVerifier.create(resultado).expectError(ReglaNegocioException.class).verify();
     }
 
     @Test
@@ -183,10 +200,10 @@ class CancelacionServiceTest {
         existe(new Vehiculo("LDK907", AU_311208, "Volkswagen T-Cross Comfortline", 2023, 2_920_000L, null, null));
         CancelacionService servicio = servicioEn(LocalDate.of(2026, 6, 20));
 
-        Throwable error = catchThrowable(() -> servicio.registrar(
-                new RegistrarCancelacionCommand("LDK907", Motivo.SOLICITUD_TOMADOR, null)));
+        Mono<Cancelacion> resultado = servicio.registrar(
+                new RegistrarCancelacionCommand("LDK907", Motivo.SOLICITUD_TOMADOR, null));
 
-        assertThat(error).isInstanceOf(ReglaNegocioException.class);
+        StepVerifier.create(resultado).expectError(ReglaNegocioException.class).verify();
     }
 
     @Test
@@ -194,11 +211,11 @@ class CancelacionServiceTest {
         existe(new Vehiculo("TXB611", FL_420388, "Hyundai HD78", 2019, 3_650_000L, null, null));
         CancelacionService servicio = servicioEn(LocalDate.of(2026, 11, 27));
         when(cancelacionRepository.guardar(any(Cancelacion.class)))
-                .thenThrow(new DataIntegrityViolationException("uk_cancelacion_placa_vigencia"));
+                .thenReturn(Mono.error(new DataIntegrityViolationException("uk_cancelacion_placa_vigencia")));
 
-        Throwable error = catchThrowable(() -> servicio.registrar(
-                new RegistrarCancelacionCommand("TXB611", Motivo.REVOCACION_ASEGURADORA, null)));
+        Mono<Cancelacion> resultado = servicio.registrar(
+                new RegistrarCancelacionCommand("TXB611", Motivo.REVOCACION_ASEGURADORA, null));
 
-        assertThat(error).isInstanceOf(ReglaNegocioException.class);
+        StepVerifier.create(resultado).expectError(ReglaNegocioException.class).verify();
     }
 }

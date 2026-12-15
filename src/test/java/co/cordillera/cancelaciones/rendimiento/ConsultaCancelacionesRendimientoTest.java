@@ -6,7 +6,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.r2dbc.core.DatabaseClient;
+import reactor.test.StepVerifier;
 import org.springframework.test.annotation.DirtiesContext;
 
 import java.net.URI;
@@ -20,6 +21,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -45,7 +47,7 @@ class ConsultaCancelacionesRendimientoTest {
     private int puerto;
 
     @Autowired
-    private JdbcTemplate jdbcTemplate;
+    private DatabaseClient db;
 
     private final HttpClient cliente = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
 
@@ -60,25 +62,25 @@ class ConsultaCancelacionesRendimientoTest {
         }
         long inicio = System.nanoTime();
         int relleno = TOTAL_CANCELACIONES - CANCELACIONES_FLOTA;
-        jdbcTemplate.update("INSERT INTO poliza VALUES (?, 'flota', 'Flota sintetica', 'NIT 000000000', "
+        ejecutar("INSERT INTO poliza VALUES (?, 'flota', 'Flota sintetica', 'NIT 000000000', "
                 + "DATE '2026-01-01', DATE '2026-12-31')", POLIZA_FLOTA);
-        jdbcTemplate.update("INSERT INTO poliza SELECT 'RL-' || LPAD(CAST(X AS VARCHAR), 6, '0'), 'flota', "
+        ejecutar("INSERT INTO poliza SELECT 'RL-' || LPAD(CAST(X AS VARCHAR), 6, '0'), 'flota', "
                 + "'Relleno', 'NIT 000000000', DATE '2026-01-01', DATE '2026-12-31' FROM SYSTEM_RANGE(0, ?)",
                 POLIZAS_RELLENO - 1);
-        jdbcTemplate.update("INSERT INTO vehiculo SELECT 'P' || LPAD(CAST(X AS VARCHAR), 5, '0'), ?, 'Camion', "
+        ejecutar("INSERT INTO vehiculo SELECT 'P' || LPAD(CAST(X AS VARCHAR), 5, '0'), ?, 'Camion', "
                 + "2022, 3650000, NULL, NULL FROM SYSTEM_RANGE(0, ?)", POLIZA_FLOTA, VEHICULOS_FLOTA - 1);
-        jdbcTemplate.update("INSERT INTO vehiculo SELECT CHAR(66 + CAST(X / 100000 AS INT)) "
+        ejecutar("INSERT INTO vehiculo SELECT CHAR(66 + CAST(X / 100000 AS INT)) "
                 + "|| LPAD(CAST(MOD(X, 100000) AS VARCHAR), 5, '0'), "
                 + "'RL-' || LPAD(CAST(MOD(X, ?) AS VARCHAR), 6, '0'), 'Automovil', 2020, 1500000, NULL, NULL "
                 + "FROM SYSTEM_RANGE(0, ?)", POLIZAS_RELLENO, VEHICULOS_RELLENO - 1);
-        jdbcTemplate.update("INSERT INTO cancelacion (id, placa, vigencia_desde, motivo, fecha_solicitud, "
+        ejecutar("INSERT INTO cancelacion (id, placa, vigencia_desde, motivo, fecha_solicitud, "
                 + "fecha_efectiva, valor_devolucion, estado) SELECT 'T' || LPAD(CAST(X AS VARCHAR), 9, '0'), "
                 + "'P' || LPAD(CAST(MOD(X, ?) AS VARCHAR), 5, '0'), "
                 + "DATEADD('YEAR', -CAST(X / ? AS INT), DATE '2026-01-01'), 'SOLICITUD_TOMADOR', "
                 + "DATEADD('DAY', CAST(MOD(X, 365) AS INT), DATE '2026-01-01'), "
                 + "DATEADD('DAY', CAST(MOD(X, 365) AS INT), DATE '2026-01-01'), 1000000, 'CALCULADA' "
                 + "FROM SYSTEM_RANGE(0, ?)", VEHICULOS_FLOTA, VEHICULOS_FLOTA, CANCELACIONES_FLOTA - 1);
-        jdbcTemplate.update("INSERT INTO cancelacion (id, placa, vigencia_desde, motivo, fecha_solicitud, "
+        ejecutar("INSERT INTO cancelacion (id, placa, vigencia_desde, motivo, fecha_solicitud, "
                 + "fecha_efectiva, valor_devolucion, estado) SELECT 'F' || LPAD(CAST(X AS VARCHAR), 9, '0'), "
                 + "CHAR(66 + CAST(MOD(X, ?) / 100000 AS INT)) "
                 + "|| LPAD(CAST(MOD(MOD(X, ?), 100000) AS VARCHAR), 5, '0'), "
@@ -86,10 +88,24 @@ class ConsultaCancelacionesRendimientoTest {
                 + "DATEADD('DAY', CAST(MOD(X, 365) AS INT), DATE '2016-01-01'), "
                 + "DATEADD('DAY', CAST(MOD(X, 365) AS INT), DATE '2016-01-01'), 500000, 'PAGADA' "
                 + "FROM SYSTEM_RANGE(0, ?)", VEHICULOS_RELLENO, VEHICULOS_RELLENO, VEHICULOS_RELLENO, relleno - 1);
-        Long filas = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM cancelacion", Long.class);
-        System.out.printf("RENDIMIENTO carga: filas_cancelacion=%d t=%d ms%n", filas,
+        AtomicLong filas = new AtomicLong();
+        StepVerifier.create(db.sql("SELECT COUNT(*) FROM cancelacion").map(fila -> fila.get(0, Long.class)).one())
+                .consumeNextWith(filas::set).verifyComplete();
+        System.out.printf("RENDIMIENTO carga: filas_cancelacion=%d t=%d ms%n", filas.get(),
                 (System.nanoTime() - inicio) / 1_000_000);
         datosCargados = true;
+    }
+
+    private void ejecutar(String sql, Object... parametros) {
+        String nativo = sql;
+        for (int i = 1; i <= parametros.length; i++) {
+            nativo = nativo.replaceFirst("\\?", java.util.regex.Matcher.quoteReplacement("$" + i));
+        }
+        DatabaseClient.GenericExecuteSpec sentencia = db.sql(nativo);
+        for (int i = 0; i < parametros.length; i++) {
+            sentencia = sentencia.bind(i, parametros[i]);
+        }
+        StepVerifier.create(sentencia.fetch().rowsUpdated()).expectNextCount(1).verifyComplete();
     }
 
     @Test

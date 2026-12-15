@@ -3,7 +3,7 @@
 Cómo leer este documento:
 
 - "Log n" es la línea n del extracto de logs del incidente (sección 4.1 del enunciado).
-- Las líneas de código son las del **código base recibido** (commit `15ea8ff`), antes de corregir.
+- Las líneas de código de la sección de causa raíz son las del **código base recibido** (commit `15ea8ff`), antes de corregir. Las rutas de la sección de corrección son las actuales y reflejan la reorganización hexagonal del commit `3fb7bd0`.
 
 ## Resumen
 
@@ -85,29 +85,29 @@ Operación subió la memoria a 4 GiB, el pool a 40 y las réplicas a 3 (log 32).
 
 **Causa raíz: commit `ed93617`** (`fix(consulta): filtrar las cancelaciones por póliza y rango en la base con proyección e índices`).
 
-- `repositorio/CancelacionRepository.java` (método `resumenPorPoliza`, líneas 33 a 42): una sola consulta que une cancelación con vehículo, filtra por `v.poliza.numero`, aplica el rango opcional `desde` y `hasta` sobre `fecha_solicitud`, ordena por `fecha_solicitud` y `id` y entrega directamente el `CancelacionResumen`. No carga entidades y no hay N+1.
-- `servicio/ConsultaCancelacionesService.java`: solo llama al repositorio. Ya no abre una transacción larga.
+- `infrastructure/adapter/out/persistence/CancelacionJpaRepository.java` (método `resumenPorPoliza`, líneas 34 a 43): una sola consulta que une cancelación con vehículo, filtra por `v.poliza.numero`, aplica el rango opcional `desde` y `hasta` sobre `fecha_solicitud`, ordena por `fecha_solicitud` y `id` y entrega directamente el `CancelacionResumenVista`. No carga entidades y no hay N+1.
+- `application/service/ConsultaCancelacionesService.java`: solo llama al puerto de salida `CancelacionRepositoryPort` (línea 25). Ya no abre una transacción larga.
 - `schema.sql` (líneas 45 y 46): índices `idx_vehiculo_poliza` e `idx_cancelacion_placa_fecha_solicitud`.
 - El contrato de la respuesta no cambia (mismos campos y orden por fecha).
 
 **Corrección complementaria: commit `2fc7a5d`** (límite de consultas concurrentes).
 
-- `servicio/LimiteConsultasConcurrentes.java`: un semáforo permite como máximo 5 consultas a la vez por réplica y espera hasta 1 s (`cancelaciones.consulta.max-concurrentes` y `cancelaciones.consulta.espera-maxima` en `application.yml`). Se usa en `web/PolizaController.java`, línea 35, antes de tocar la base.
-- Si no hay permiso, el servicio responde **503** con el mensaje genérico y la cabecera `Retry-After: 1` (`web/ManejadorErrores.java`, líneas 34 a 40).
+- `application/service/LimiteConsultasConcurrentes.java`: un semáforo permite como máximo 5 consultas a la vez por réplica y espera hasta 1 s (`cancelaciones.consulta.max-concurrentes` y `cancelaciones.consulta.espera-maxima` en `application.yml`). Se usa en `application/service/ConsultaCancelacionesService.java`, línea 25, antes de tocar la base (antes de la reorganización estaba en `PolizaController`, línea 35).
+- Si no hay permiso, el servicio responde **503** con el mensaje genérico y la cabecera `Retry-After: 1` (`infrastructure/adapter/in/web/ManejadorErrores.java`, líneas 34 a 40; la excepción `ConsultaSaturadaException` está en `application/port/in`).
 - Con el pool en 10 conexiones, las consultas usan como máximo 5 y siempre quedan al menos 5 para las devoluciones. Con 2 réplicas, el servicio usa 20 de las 100 conexiones de la base.
 
 **Correcciones complementarias del incidente (Parte 2):** commit `8d11144` (la llamada a PagosRed sale de la transacción y no hay reintentos) y commit `1571f01` (`open-in-view: false`).
 
 ## Evidencia
 
-Prueba de rendimiento `ConsultaCancelacionesRendimientoTest` (commit `eff58f1`), con la aplicación completa, 2.000.001 filas en `cancelacion`, una flota de 4.500 vehículos y 15.000 cancelaciones, y 25 consultas concurrentes sin filtro de fechas (el peor caso, 2,6 MB por respuesta):
+Prueba de rendimiento `ConsultaCancelacionesRendimientoTest` (commit `eff58f1`; cifras repetidas después de la reorganización hexagonal, commit `3fb7bd0`; antes de ella el p95 fue 424 ms), con la aplicación completa, 2.000.001 filas en `cancelacion`, una flota de 4.500 vehículos y 15.000 cancelaciones, y 25 consultas concurrentes sin filtro de fechas (el peor caso, 2,6 MB por respuesta):
 
 | Métrica | Valor |
 |---|---|
 | Peticiones medidas | 200 |
-| p50 | 298 ms |
-| **p95** | **424 ms** (el enunciado pide menos de 600 ms) |
-| Máximo | 485 ms |
+| p50 | 366 ms |
+| **p95** | **530 ms** (el enunciado pide menos de 600 ms) |
+| Máximo | 581 ms |
 | Respuestas 503 | 0 |
 
 Antes de la corrección, con 1,9 millones de filas, una consulta tardaba entre 6,2 y 10,4 s (logs 07, 09, 22 y 23) y terminaba en `OutOfMemoryError`. La medición se hizo con H2 en memoria, no con PostgreSQL 16; los límites de esa medición están en `RIESGOS.md` y en `DECISIONES.md`. Cómo repetirla: ver el `README.md`.

@@ -2,7 +2,7 @@
 
 Cómo leer este documento:
 
-- Las líneas (`archivo:línea`) son las del **código base recibido** (commit `15ea8ff`). Después de corregir, las líneas cambiaron.
+- Las líneas (`archivo:línea`) son las del **código base recibido** (commit `15ea8ff`). Después de corregir, las líneas cambiaron. Las rutas de las filas "Corrección" son las actuales y reflejan la reorganización hexagonal del commit `3fb7bd0`.
 - Severidad: **bloqueante** (el servicio no puede volver a producción), **alta**, **media**, **baja**.
 - "Log n" es la línea n del extracto de logs del 30 de noviembre (sección 4.1 del enunciado).
 - Regla del enunciado: se corrigen los bloqueantes y los altos. Los medios y bajos se registran; aquí también se corrigieron los que eran pequeños.
@@ -284,7 +284,7 @@ Otros defectos que se vieron en la Parte 1 pero pertenecen a la integración, la
 | Archivo y línea | `dominio/Cancelacion.java:50, 62`; `schema.sql:35, 39` |
 | Severidad | Alta (seguridad) |
 | Por qué es un defecto aquí | El enunciado pide que se guarden cifrados. Un respaldo o una réplica de la base expondría los datos. |
-| Corrección | `CifradoDatosConverter`: AES-GCM del JDK (IV aleatorio de 12 bytes, Base64) aplicado con `@Convert`. Las columnas pasan a `VARCHAR(128)`. La clave viene de la variable `CANCELACIONES_CLAVE_CIFRADO`, sin valor por defecto: sin la variable el servicio no arranca (salvo en el perfil `local`). Commit `1571f01`. |
+| Corrección | `CifradoDatosConverter`: AES-GCM del JDK (IV aleatorio de 12 bytes, Base64) declarado en `src/main/resources/META-INF/orm.xml` (antes, con `@Convert` en la entidad). La clase está en `infrastructure/adapter/out/persistence`. Las columnas pasan a `VARCHAR(128)`. La clave viene de la variable `CANCELACIONES_CLAVE_CIFRADO`, sin valor por defecto: sin la variable el servicio no arranca (salvo en el perfil `local`). Commit `1571f01`. |
 
 #### P2-16 Secreto de PagosRed en el repositorio
 | Campo | Detalle |
@@ -393,7 +393,7 @@ Las líneas son las del código base (`15ea8ff`). Los hallazgos P3-06 y P3-07 ta
 | Archivo y línea | `servicio/ConsultaCancelacionesService.java:24-30` |
 | Severidad | Bloqueante |
 | Por qué es un defecto aquí | `findAll()` lee toda la tabla y el filtro y el orden se hacen en memoria. Con 2 millones de filas agota la memoria (logs 07, 26 y 27) e incumple "p95 menor que 600 ms con 25 consultas concurrentes y 2 millones de filas" (§6). Es la causa raíz del incidente. |
-| Corrección | Consulta filtrada por póliza y rango, con proyección directa a `CancelacionResumen` (`CancelacionRepository.resumenPorPoliza`). Pruebas: `ConsultaCancelacionesServiceTest` y la prueba de rendimiento (p95 de 424 ms). Commit `ed93617`; medición en `eff58f1`. |
+| Corrección | Consulta filtrada por póliza y rango, con proyección directa a `CancelacionResumenVista` (`CancelacionJpaRepository.resumenPorPoliza`, líneas 34-43). Pruebas: `ConsultaCancelacionesServiceTest` y la prueba de rendimiento (p95 de 530 ms después de la reorganización hexagonal; 424 ms antes). Commit `ed93617`; medición en `eff58f1`. |
 
 #### P3-02 N+1 por relaciones perezosas
 | Campo | Detalle |
@@ -417,7 +417,7 @@ Las líneas son las del código base (`15ea8ff`). Los hallazgos P3-06 y P3-07 ta
 | Archivo y línea | `web/PolizaController.java:30` y `application.yml:9` (pool de 10) |
 | Severidad | Alta |
 | Por qué es un defecto aquí | Las consultas podían ocupar las 10 conexiones y dejar sin servicio a las devoluciones (logs 10 y 25). El enunciado dice que una consulta no puede dejar sin servicio a las devoluciones (§6). |
-| Corrección | `LimiteConsultasConcurrentes`: 5 consultas por réplica y 1 s de espera; si se excede, 503 con `Retry-After: 1`. Pruebas: `LimiteConsultasConcurrentesTest` y `PolizaControllerTest`. Commit `2fc7a5d`. |
+| Corrección | `LimiteConsultasConcurrentes` (usado en `ConsultaCancelacionesService:25`): 5 consultas por réplica y 1 s de espera; si se excede, 503 con `Retry-After: 1`. Pruebas: `LimiteConsultasConcurrentesTest` y `PolizaControllerTest`. Commit `2fc7a5d`. |
 
 #### P3-05 Transacción larga en la consulta
 | Campo | Detalle |

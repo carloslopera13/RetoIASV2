@@ -13,7 +13,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.r2dbc.core.DatabaseClient;
+import reactor.test.StepVerifier;
 import org.springframework.test.annotation.DirtiesContext;
 
 import java.time.Clock;
@@ -52,7 +53,7 @@ class DevolucionFlujoTest {
     private TestRestTemplate http;
 
     @Autowired
-    private JdbcTemplate jdbc;
+    private DatabaseClient db;
 
     @Autowired
     private PagosRedSimuladorController simulador;
@@ -73,10 +74,11 @@ class DevolucionFlujoTest {
                 .doesNotContain("890912773").doesNotContain("48127730915");
         assertThat(reenvio.getBody()).isEqualTo(primera.getBody());
         assertThat(simulador.transferenciasRegistradas(referencia)).isEqualTo(1);
-        Map<String, Object> fila = jdbc.queryForMap(
-                "SELECT beneficiario_documento, cuenta_numero FROM cancelacion WHERE id = ?", id);
-        assertThat(fila.values()).allSatisfy(valor -> assertThat((String) valor)
-                .doesNotContain("890912773").doesNotContain("48127730915").isNotBlank());
+        StepVerifier.create(db.sql("SELECT beneficiario_documento, cuenta_numero FROM cancelacion WHERE id = :id")
+                        .bind("id", id).fetch().one())
+                .assertNext(fila -> assertThat(fila.values()).allSatisfy(valor -> assertThat((String) valor)
+                        .doesNotContain("890912773").doesNotContain("48127730915").isNotBlank()))
+                .verifyComplete();
     }
 
     @Test

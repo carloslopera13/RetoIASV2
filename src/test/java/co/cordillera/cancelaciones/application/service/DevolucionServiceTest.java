@@ -18,13 +18,13 @@ import co.cordillera.cancelaciones.domain.exception.ReglaNegocioException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.reactive.TransactionalOperator;
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
 
 import java.time.LocalDate;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -53,142 +53,163 @@ class DevolucionServiceTest {
     void preparar() {
         repositorio = mock(CancelacionRepositoryPort.class);
         pagosRed = mock(PasarelaPagosPort.class);
-        servicio = new DevolucionService(repositorio, pagosRed, mock(PlatformTransactionManager.class));
+        TransactionalOperator transaccion = mock(TransactionalOperator.class);
+        when(transaccion.transactional(any(Mono.class))).thenAnswer(i -> i.getArgument(0));
+        servicio = new DevolucionService(repositorio, pagosRed, transaccion);
         cancelacion = new Cancelacion(ID, VEHICULO, Motivo.SOLICITUD_TOMADOR, LocalDate.of(2026, 11, 27),
                 LocalDate.of(2026, 11, 27), 1_000_000L);
-        when(repositorio.buscarConPoliza(ID)).thenReturn(Optional.of(cancelacion));
+        when(repositorio.buscarConPoliza(ID)).thenReturn(Mono.just(cancelacion));
+        when(repositorio.actualizar(any(Cancelacion.class))).thenAnswer(i -> Mono.just(i.getArgument(0)));
     }
 
     @Test
     void debePagarConReferenciaDeterminista_cuandoPagosRedConfirma() {
-        when(repositorio.reservarPago(eq(ID), eq(REFERENCIA), eq(EstadoCancelacion.EN_PROCESO), any())).thenReturn(1);
-        when(pagosRed.transferir(any())).thenReturn(ResultadoTransferencia.confirmada(
-                new TransferenciaConfirmada("TR-1", REFERENCIA, "EN_PROCESO", 1_000_000L)));
+        when(repositorio.reservarPago(eq(ID), eq(REFERENCIA), eq(EstadoCancelacion.EN_PROCESO), any())).thenReturn(Mono.just(1));
+        when(pagosRed.transferir(any())).thenReturn(Mono.just(ResultadoTransferencia.confirmada(
+                new TransferenciaConfirmada("TR-1", REFERENCIA, "EN_PROCESO", 1_000_000L))));
         ArgumentCaptor<SolicitudTransferencia> enviada = ArgumentCaptor.forClass(SolicitudTransferencia.class);
 
-        Cancelacion resultado = servicio.pagar(ID, DEL_TOMADOR);
+        Mono<Cancelacion> resultado = servicio.pagar(ID, DEL_TOMADOR);
 
+        StepVerifier.create(resultado).assertNext(valor -> {
+            assertThat(valor.getEstado()).isEqualTo(EstadoCancelacion.PAGADA);
+            assertThat(valor.getIdTransferencia()).isEqualTo("TR-1");
+            assertThat(valor.getReferenciaPago()).isEqualTo(REFERENCIA);
+        }).verifyComplete();
         verify(pagosRed).transferir(enviada.capture());
         assertThat(enviada.getValue().referencia()).isEqualTo(REFERENCIA).hasSizeLessThanOrEqualTo(20);
-        assertThat(resultado.getEstado()).isEqualTo(EstadoCancelacion.PAGADA);
-        assertThat(resultado.getIdTransferencia()).isEqualTo("TR-1");
-        assertThat(resultado.getReferenciaPago()).isEqualTo(REFERENCIA);
     }
 
     @Test
     void debeQuedarEnProcesoConLaReferencia_cuandoPagosRedNoConfirma() {
-        when(repositorio.reservarPago(eq(ID), eq(REFERENCIA), eq(EstadoCancelacion.EN_PROCESO), any())).thenReturn(1);
-        when(pagosRed.transferir(any())).thenReturn(ResultadoTransferencia.incierta());
+        when(repositorio.reservarPago(eq(ID), eq(REFERENCIA), eq(EstadoCancelacion.EN_PROCESO), any())).thenReturn(Mono.just(1));
+        when(pagosRed.transferir(any())).thenReturn(Mono.just(ResultadoTransferencia.incierta()));
 
-        Cancelacion resultado = servicio.pagar(ID, DEL_TOMADOR);
+        Mono<Cancelacion> resultado = servicio.pagar(ID, DEL_TOMADOR);
 
-        assertThat(resultado.getEstado()).isEqualTo(EstadoCancelacion.EN_PROCESO);
-        assertThat(resultado.getReferenciaPago()).isEqualTo(REFERENCIA);
+        StepVerifier.create(resultado).assertNext(valor -> {
+            assertThat(valor.getEstado()).isEqualTo(EstadoCancelacion.EN_PROCESO);
+            assertThat(valor.getReferenciaPago()).isEqualTo(REFERENCIA);
+        }).verifyComplete();
     }
 
     @Test
     void debeQuedarFallida_cuandoPagosRedRechazaDeFormaDefinitiva() {
-        when(repositorio.reservarPago(eq(ID), eq(REFERENCIA), eq(EstadoCancelacion.EN_PROCESO), any())).thenReturn(1);
-        when(pagosRed.transferir(any())).thenReturn(ResultadoTransferencia.rechazada());
+        when(repositorio.reservarPago(eq(ID), eq(REFERENCIA), eq(EstadoCancelacion.EN_PROCESO), any())).thenReturn(Mono.just(1));
+        when(pagosRed.transferir(any())).thenReturn(Mono.just(ResultadoTransferencia.rechazada()));
 
-        Cancelacion resultado = servicio.pagar(ID, DEL_TOMADOR);
+        Mono<Cancelacion> resultado = servicio.pagar(ID, DEL_TOMADOR);
 
-        assertThat(resultado.getEstado()).isEqualTo(EstadoCancelacion.FALLIDA);
-        assertThat(resultado.getReferenciaPago()).isEqualTo(REFERENCIA);
+        StepVerifier.create(resultado).assertNext(valor -> {
+            assertThat(valor.getEstado()).isEqualTo(EstadoCancelacion.FALLIDA);
+            assertThat(valor.getReferenciaPago()).isEqualTo(REFERENCIA);
+        }).verifyComplete();
     }
 
     @Test
     void noDebeLlamarAPagosRed_cuandoElReenvioEncuentraLaCancelacionPagada() {
         cancelacion.marcarPagada(REFERENCIA, "TR-1");
-        when(repositorio.reservarPago(anyString(), anyString(), any(), any())).thenReturn(0);
+        when(repositorio.reservarPago(anyString(), anyString(), any(), any())).thenReturn(Mono.just(0));
 
-        Cancelacion resultado = servicio.pagar(ID, DEL_TOMADOR);
+        Mono<Cancelacion> resultado = servicio.pagar(ID, DEL_TOMADOR);
 
+        StepVerifier.create(resultado).assertNext(valor -> {
+            assertThat(valor.getEstado()).isEqualTo(EstadoCancelacion.PAGADA);
+            assertThat(valor.getIdTransferencia()).isEqualTo("TR-1");
+        }).verifyComplete();
         verifyNoInteractions(pagosRed);
-        assertThat(resultado.getEstado()).isEqualTo(EstadoCancelacion.PAGADA);
-        assertThat(resultado.getIdTransferencia()).isEqualTo("TR-1");
     }
 
     @Test
     void debeMarcarPagadaSinCrearOtra_cuandoEstaEnProcesoYLaReferenciaYaExisteEnPagosRed() {
         cancelacion.reservarPago(REFERENCIA);
-        when(repositorio.reservarPago(anyString(), anyString(), any(), any())).thenReturn(0);
-        when(pagosRed.buscarPorReferencia(REFERENCIA)).thenReturn(Optional.of(
+        when(repositorio.reservarPago(anyString(), anyString(), any(), any())).thenReturn(Mono.just(0));
+        when(pagosRed.buscarPorReferencia(REFERENCIA)).thenReturn(Mono.just(
                 new TransferenciaConfirmada("TR-7", REFERENCIA, "EN_PROCESO", 1_000_000L)));
 
-        Cancelacion resultado = servicio.pagar(ID, DEL_TOMADOR);
+        Mono<Cancelacion> resultado = servicio.pagar(ID, DEL_TOMADOR);
 
+        StepVerifier.create(resultado).assertNext(valor -> {
+            assertThat(valor.getEstado()).isEqualTo(EstadoCancelacion.PAGADA);
+            assertThat(valor.getIdTransferencia()).isEqualTo("TR-7");
+        }).verifyComplete();
         verify(pagosRed, never()).transferir(any());
-        assertThat(resultado.getEstado()).isEqualTo(EstadoCancelacion.PAGADA);
-        assertThat(resultado.getIdTransferencia()).isEqualTo("TR-7");
     }
 
     @Test
     void debeReenviarConLaMismaReferenciaYQuedarPagada_cuandoEstaEnProcesoYPagosRedNoLaTiene() {
         cancelacion.reservarPago(REFERENCIA);
-        when(repositorio.reservarPago(anyString(), anyString(), any(), any())).thenReturn(0);
-        when(pagosRed.buscarPorReferencia(REFERENCIA)).thenReturn(Optional.empty());
-        when(pagosRed.transferir(any())).thenReturn(ResultadoTransferencia.confirmada(
-                new TransferenciaConfirmada("TR-5", REFERENCIA, "EN_PROCESO", 1_000_000L)));
+        when(repositorio.reservarPago(anyString(), anyString(), any(), any())).thenReturn(Mono.just(0));
+        when(pagosRed.buscarPorReferencia(REFERENCIA)).thenReturn(Mono.empty());
+        when(pagosRed.transferir(any())).thenReturn(Mono.just(ResultadoTransferencia.confirmada(
+                new TransferenciaConfirmada("TR-5", REFERENCIA, "EN_PROCESO", 1_000_000L))));
         ArgumentCaptor<SolicitudTransferencia> enviada = ArgumentCaptor.forClass(SolicitudTransferencia.class);
 
-        Cancelacion resultado = servicio.pagar(ID, DEL_TOMADOR);
+        Mono<Cancelacion> resultado = servicio.pagar(ID, DEL_TOMADOR);
 
+        StepVerifier.create(resultado).assertNext(valor -> {
+            assertThat(valor.getEstado()).isEqualTo(EstadoCancelacion.PAGADA);
+            assertThat(valor.getIdTransferencia()).isEqualTo("TR-5");
+        }).verifyComplete();
         verify(pagosRed, times(1)).transferir(enviada.capture());
         assertThat(enviada.getValue().referencia()).isEqualTo(REFERENCIA);
-        assertThat(resultado.getEstado()).isEqualTo(EstadoCancelacion.PAGADA);
-        assertThat(resultado.getIdTransferencia()).isEqualTo("TR-5");
     }
 
     @Test
     void debeQuedarPagadaConElIdExistente_cuandoEstaEnProcesoYElReenvioRecibe409() {
         cancelacion.reservarPago(REFERENCIA);
-        when(repositorio.reservarPago(anyString(), anyString(), any(), any())).thenReturn(0);
-        when(pagosRed.buscarPorReferencia(REFERENCIA)).thenReturn(Optional.empty());
-        when(pagosRed.transferir(any())).thenReturn(ResultadoTransferencia.confirmada(
-                new TransferenciaConfirmada("TR-EXISTENTE", REFERENCIA, "EN_PROCESO", 1_000_000L)));
+        when(repositorio.reservarPago(anyString(), anyString(), any(), any())).thenReturn(Mono.just(0));
+        when(pagosRed.buscarPorReferencia(REFERENCIA)).thenReturn(Mono.empty());
+        when(pagosRed.transferir(any())).thenReturn(Mono.just(ResultadoTransferencia.confirmada(
+                new TransferenciaConfirmada("TR-EXISTENTE", REFERENCIA, "EN_PROCESO", 1_000_000L))));
 
-        Cancelacion resultado = servicio.pagar(ID, DEL_TOMADOR);
+        Mono<Cancelacion> resultado = servicio.pagar(ID, DEL_TOMADOR);
 
+        StepVerifier.create(resultado).assertNext(valor -> {
+            assertThat(valor.getEstado()).isEqualTo(EstadoCancelacion.PAGADA);
+            assertThat(valor.getIdTransferencia()).isEqualTo("TR-EXISTENTE");
+        }).verifyComplete();
         verify(pagosRed, times(1)).transferir(any());
-        assertThat(resultado.getEstado()).isEqualTo(EstadoCancelacion.PAGADA);
-        assertThat(resultado.getIdTransferencia()).isEqualTo("TR-EXISTENTE");
     }
 
     @Test
     void debeQuedarEnProcesoSinReenviar_cuandoEstaEnProcesoYLaConsultaAPagosRedFalla() {
         cancelacion.reservarPago(REFERENCIA);
-        when(repositorio.reservarPago(anyString(), anyString(), any(), any())).thenReturn(0);
+        when(repositorio.reservarPago(anyString(), anyString(), any(), any())).thenReturn(Mono.just(0));
         when(pagosRed.buscarPorReferencia(REFERENCIA))
-                .thenThrow(new PasarelaPagosException("sin respuesta", REFERENCIA, null));
+                .thenReturn(Mono.error(new PasarelaPagosException("sin respuesta", REFERENCIA, null)));
 
-        Cancelacion resultado = servicio.pagar(ID, DEL_TOMADOR);
+        Mono<Cancelacion> resultado = servicio.pagar(ID, DEL_TOMADOR);
 
+        StepVerifier.create(resultado).assertNext(valor -> {
+            assertThat(valor.getEstado()).isEqualTo(EstadoCancelacion.EN_PROCESO);
+            assertThat(valor.getIdTransferencia()).isNull();
+        }).verifyComplete();
         verify(pagosRed, never()).transferir(any());
-        assertThat(resultado.getEstado()).isEqualTo(EstadoCancelacion.EN_PROCESO);
-        assertThat(resultado.getIdTransferencia()).isNull();
     }
 
     @Test
     void debeReconciliarAntesDeReintentar_cuandoLaCancelacionEstabaFallida() {
         cancelacion.marcarFallida(REFERENCIA);
-        when(repositorio.reservarPago(eq(ID), eq(REFERENCIA), eq(EstadoCancelacion.EN_PROCESO), any())).thenReturn(1);
-        when(pagosRed.buscarPorReferencia(REFERENCIA)).thenReturn(Optional.of(
+        when(repositorio.reservarPago(eq(ID), eq(REFERENCIA), eq(EstadoCancelacion.EN_PROCESO), any())).thenReturn(Mono.just(1));
+        when(pagosRed.buscarPorReferencia(REFERENCIA)).thenReturn(Mono.just(
                 new TransferenciaConfirmada("TR-9", REFERENCIA, "EN_PROCESO", 1_000_000L)));
 
-        Cancelacion resultado = servicio.pagar(ID, DEL_TOMADOR);
+        Mono<Cancelacion> resultado = servicio.pagar(ID, DEL_TOMADOR);
 
+        StepVerifier.create(resultado).assertNext(valor -> {
+            assertThat(valor.getEstado()).isEqualTo(EstadoCancelacion.PAGADA);
+        }).verifyComplete();
         verify(pagosRed, never()).transferir(any());
-        assertThat(resultado.getEstado()).isEqualTo(EstadoCancelacion.PAGADA);
     }
 
     @Test
     void debeResponder422SinLlamarAPagosRed_cuandoElBeneficiarioNoEsElTomador() {
         PagarDevolucionCommand deOtro = solicitud("CC", "79999999");
 
-        Throwable error = catchThrowable(() -> servicio.pagar(ID, deOtro));
+        Mono<Cancelacion> resultado = servicio.pagar(ID, deOtro);
 
-        assertThat(error).isInstanceOf(ReglaNegocioException.class);
+        StepVerifier.create(resultado).expectError(ReglaNegocioException.class).verify();
         verifyNoInteractions(pagosRed);
         verify(repositorio, never()).reservarPago(anyString(), anyString(), any(), any());
     }
@@ -197,25 +218,27 @@ class DevolucionServiceTest {
     void debeResponder422SinLlamarAPagosRed_cuandoLaCancelacionEstaCerrada() {
         Cancelacion cerrada = new Cancelacion(ID, VEHICULO, Motivo.SOLICITUD_TOMADOR, LocalDate.of(2026, 11, 27),
                 LocalDate.of(2026, 11, 27), 0L);
-        when(repositorio.buscarConPoliza(ID)).thenReturn(Optional.of(cerrada));
+        when(repositorio.buscarConPoliza(ID)).thenReturn(Mono.just(cerrada));
 
-        Throwable error = catchThrowable(() -> servicio.pagar(ID, DEL_TOMADOR));
+        Mono<Cancelacion> resultado = servicio.pagar(ID, DEL_TOMADOR);
 
-        assertThat(error).isInstanceOf(ReglaNegocioException.class);
+        StepVerifier.create(resultado).expectError(ReglaNegocioException.class).verify();
         verifyNoInteractions(pagosRed);
     }
 
     @Test
     void noDebeExponerDocumentoNiCuentaCompletos_cuandoSeArmaLaRespuestaYElLog() {
-        when(repositorio.reservarPago(eq(ID), eq(REFERENCIA), eq(EstadoCancelacion.EN_PROCESO), any())).thenReturn(1);
-        when(pagosRed.transferir(any())).thenReturn(ResultadoTransferencia.incierta());
+        when(repositorio.reservarPago(eq(ID), eq(REFERENCIA), eq(EstadoCancelacion.EN_PROCESO), any())).thenReturn(Mono.just(1));
+        when(pagosRed.transferir(any())).thenReturn(Mono.just(ResultadoTransferencia.incierta()));
         ArgumentCaptor<SolicitudTransferencia> enviada = ArgumentCaptor.forClass(SolicitudTransferencia.class);
 
-        CancelacionRespuesta respuesta = CancelacionRespuesta.de(servicio.pagar(ID, DEL_TOMADOR));
+        Mono<CancelacionRespuesta> respuesta = servicio.pagar(ID, DEL_TOMADOR).map(CancelacionRespuesta::de);
 
+        StepVerifier.create(respuesta).assertNext(valor -> {
+            assertThat(valor.beneficiarioDocumento()).isEqualTo("****5417");
+            assertThat(valor.cuentaNumero()).isEqualTo("****0915");
+        }).verifyComplete();
         verify(pagosRed).transferir(enviada.capture());
-        assertThat(respuesta.beneficiarioDocumento()).isEqualTo("****5417");
-        assertThat(respuesta.cuentaNumero()).isEqualTo("****0915");
         assertThat(enviada.getValue().toString()).doesNotContain("1036625417").doesNotContain("48127730915");
     }
 

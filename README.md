@@ -2,7 +2,7 @@
 
 Servicio de cancelaciones de pólizas de autos de Cordillera Seguros. Calcula la devolución de la prima no devengada y la paga a través de PagosRed ACH, una sola vez por cancelación, protegiendo el documento y la cuenta del beneficiario.
 
-Tecnologías: Java 21, Spring Boot 3.3.5 (Spring MVC), Spring Data JPA, H2 en memoria, Gradle 8.10.2 (wrapper incluido), JUnit 5, Mockito y AssertJ.
+Tecnologías: Java 21, Spring Boot 3.3.5, Spring WebFlux, Project Reactor, Spring Data R2DBC con H2 en memoria, WebClient (cliente de PagosRed), Gradle 8.10.2 (wrapper incluido), JUnit 5, Mockito, AssertJ, StepVerifier (`reactor-test`), WebTestClient y ArchUnit 1.3.0 (reglas de arquitectura).
 
 ## Requisitos previos
 
@@ -20,7 +20,7 @@ El perfil `local` (lo activa `bootRun` y también las pruebas) trae una clave de
 
 ## Probar (un solo comando)
 
-Ejecuta todas las pruebas unitarias, de contrato de PagosRed y de flujo:
+Ejecuta todas las pruebas unitarias, de contrato de PagosRed, de flujo y de arquitectura (ArchUnit):
 
 ```bash
 ./gradlew test
@@ -33,6 +33,8 @@ Ejecuta todas las pruebas unitarias, de contrato de PagosRed y de flujo:
 Los resultados quedan en `build/reports/tests/test/index.html`.
 
 ### Medir el rendimiento
+
+> **Advertencia:** con la versión reactiva (WebFlux y R2DBC) el servicio **no cumple** hoy el p95 de 600 ms. Se midieron p95 de 1.289 a 1.587 ms con 200.000 filas, y de 2.242 ms con 28 respuestas 503 en la última corrida. La versión MVC daba 530 ms con 2 millones de filas. El ajuste quedó pendiente: ver `RIESGOS.md`.
 
 Mide el endpoint más exigido, `GET /polizas/{numero}/cancelaciones`, con 2 millones de filas y 25 consultas concurrentes, y comprueba que el p95 sea menor que 600 ms. No forma parte de `test` porque es pesada.
 
@@ -119,7 +121,7 @@ curl.exe "http://localhost:8080/polizas/AU-310045/cancelaciones"
 
 ## PagosRed y el simulador
 
-En local, el servicio llama al simulador incluido en `/simulador/pagosred` (paquete `simulador`). Solo existe con el perfil `local`: en otros entornos no se carga. En producción, `pagosred.base-url` debe apuntar a PagosRed ACH.
+En local, el servicio llama al simulador incluido en `/simulador/pagosred` (paquete `infrastructure.simulador`). Solo existe con el perfil `local`: en otros entornos no se carga. En producción, `pagosred.base-url` debe apuntar a PagosRed ACH.
 
 El simulador reproduce el contrato: token OAuth con límite de 10 por minuto (429 con `Retry-After`), 201 con estado `EN_PROCESO`, 409 con la transferencia existente si la referencia se repite, 400, 401 sin token y consulta por referencia. Para pruebas, una referencia que empieza por `T504` registra la transferencia y responde 504, y una que empieza por `TLEN` la registra y tarda 3 segundos.
 
@@ -127,15 +129,26 @@ Configuración del cliente (`application.yml`): `pagosred.timeout-conexion` (0,5
 
 ## Estructura
 
+El código sigue la arquitectura hexagonal sobre Spring WebFlux y R2DBC. Las dependencias van de afuera hacia adentro: `infrastructure` conoce a `application`, `application` conoce a `domain` y `domain` no conoce a nadie.
+
 ```
 src/main/java/co/cordillera/cancelaciones
-  config/        reloj del sistema y cifrado de columnas
-  dominio/       entidades JPA, estados y enmascarado de datos
-  repositorio/   repositorios Spring Data
-  servicio/      reglas de negocio
-  integracion/   cliente de PagosRed
-  web/           controladores REST, DTO y manejo de errores
-  simulador/     simulador local de PagosRed
+  domain/
+    model/                         entidades (Cancelacion, Poliza, Vehiculo), estados, motivo y enmascarado de datos
+    service/                       CalculadoraDevolucion: la regla de cálculo, Java puro
+    exception/                     NoEncontradoException y ReglaNegocioException
+  application/
+    port/in/                       casos de uso (RegistrarCancelacionUseCase, PagarDevolucionUseCase, ConsultarCancelacionesUseCase), comandos y la vista de consulta
+    port/out/                      puertos de salida: repositorios (CancelacionRepositoryPort, VehiculoRepositoryPort) y la pasarela de pagos (PasarelaPagosPort)
+    service/                       implementan los casos de uso: CancelacionService, DevolucionService, ConsultaCancelacionesService, LimiteConsultasConcurrentes
+  infrastructure/
+    adapter/in/web/                controladores REST, ManejadorErrores y dto/
+    adapter/out/persistence/       adaptadores R2DBC (implementan los puertos) y CifradoDatosConverter
+    adapter/out/pagosred/          PagosRedClient: cliente HTTP de PagosRed (implementa PasarelaPagosPort)
+    config/                        reloj del sistema y bean de la calculadora
+    simulador/                     simulador local de PagosRed
 ```
+
+ArchUnit hace cumplir las reglas de dependencia en `gradlew test` (prueba `ArquitecturaHexagonalTest`): el dominio no depende de Spring, de `application` ni de `infrastructure`; `application` no depende de `infrastructure`, de Spring Web ni de Spring Data; los controladores solo usan los casos de uso (`port.in`). Si una regla se rompe, la prueba falla.
 
 Más documentos: `REVISION.md` (hallazgos y correcciones), `DECISIONES.md` (decisiones y supuestos), `GUIA-EXTENSION.md` (cómo agregar la reversión de una cancelación), `INCIDENTE.md` (el incidente del 30 de noviembre: línea de tiempo, causa raíz y corrección) y `RIESGOS.md` (riesgos de volver a producción y medición de rendimiento).

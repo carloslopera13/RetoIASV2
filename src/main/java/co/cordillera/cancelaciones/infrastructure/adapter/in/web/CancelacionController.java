@@ -6,7 +6,6 @@ import co.cordillera.cancelaciones.infrastructure.adapter.in.web.dto.Cancelacion
 import co.cordillera.cancelaciones.infrastructure.adapter.in.web.dto.SolicitudCancelacion;
 import co.cordillera.cancelaciones.infrastructure.adapter.in.web.dto.SolicitudDevolucion;
 import jakarta.validation.Valid;
-import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -15,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
 
 import java.util.regex.Pattern;
 
@@ -35,20 +35,17 @@ public class CancelacionController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public CancelacionRespuesta registrar(@Valid @RequestBody SolicitudCancelacion solicitud) {
-        return CancelacionRespuesta.de(registrarCancelacion.registrar(solicitud.aComando()));
+    public Mono<CancelacionRespuesta> registrar(@Valid @RequestBody SolicitudCancelacion solicitud) {
+        return registrarCancelacion.registrar(solicitud.aComando()).map(CancelacionRespuesta::de);
     }
 
     @PostMapping("/{id}/devolucion")
-    public CancelacionRespuesta pagar(@PathVariable String id, @Valid @RequestBody SolicitudDevolucion solicitud,
-                                      @RequestHeader(value = "X-Request-Id", required = false) String requestId) {
-        if (requestId != null && REQUEST_ID_VALIDO.matcher(requestId).matches()) {
-            MDC.put(CLAVE_MDC_REQUEST_ID, requestId);
-        }
-        try {
-            return CancelacionRespuesta.de(pagarDevolucion.pagar(id, solicitud.aComando()));
-        } finally {
-            MDC.remove(CLAVE_MDC_REQUEST_ID);
-        }
+    public Mono<CancelacionRespuesta> pagar(@PathVariable String id, @Valid @RequestBody SolicitudDevolucion solicitud,
+                                            @RequestHeader(value = "X-Request-Id", required = false) String requestId) {
+        return pagarDevolucion.pagar(id, solicitud.aComando())
+                .map(CancelacionRespuesta::de)
+                .contextWrite(contexto -> requestId != null && REQUEST_ID_VALIDO.matcher(requestId).matches()
+                        ? contexto.put(CLAVE_MDC_REQUEST_ID, requestId)
+                        : contexto);
     }
 }

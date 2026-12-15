@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -23,10 +24,10 @@ public class PolizaController {
     }
 
     @GetMapping("/{numero}/cancelaciones")
-    public List<CancelacionResumen> cancelaciones(
+    public Mono<List<CancelacionResumen>> cancelaciones(
             @PathVariable String numero,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate desde,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta) {
-        return consultarCancelaciones.porPoliza(numero, desde, hasta).stream().map(CancelacionResumen::de).toList();
+        return consultarCancelaciones.porPoliza(numero, desde, hasta).map(CancelacionResumen::de).collectList();
     }
 }

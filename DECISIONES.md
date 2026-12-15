@@ -1,5 +1,5 @@
 # Registro de decisiones — DS-BE-20261212-lluk
-Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
+Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 22:17 (se excedió el límite de 22:10 por la decisión del usuario de migrar a WebFlux)
 
 ## Supuestos
 | # | Supuesto | Por qué lo asumí | Qué cambiaría si es falso |
@@ -20,10 +20,11 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Tema:** stack
 - **Contexto:** hay que elegir con qué tecnología se corrige el servicio. El enunciado dice "Se conservan Java 21 y Spring Boot 3" y "No se espera … reescribir el servicio desde cero".
 - **Alternativas consideradas:** (1) Conservar Java 21, Spring Boot 3.3.5, MVC, JPA, H2 y Gradle: pro, se corrige lo que hay y la revisión se concentra en los defectos; contra, es bloqueante (cada petición ocupa un hilo). (2) Migrar a WebFlux y R2DBC: pro, no bloquea hilos; contra, es reescribir el servicio y cambia todas las pruebas, justo lo que el enunciado dice que no se espera. (3) Subir a Spring Boot 4: contra, viola "Spring Boot 3".
-- **Decisión:** Java 21, Spring Boot 3.3.5, Spring MVC, Spring Data JPA, H2 en memoria, Gradle 8.10.2 (wrapper), JUnit 5, Mockito y AssertJ. Sin WebFlux, sin R2DBC y sin arquitectura nueva.
+- **Decisión:** Java 21, Spring Boot 3.3.5, Spring MVC, Spring Data JPA, H2 en memoria, Gradle 8.10.2 (wrapper), JUnit 5, Mockito y AssertJ. Sin WebFlux y sin R2DBC.
 - **Por qué:** es una restricción explícita del enunciado (§1 y §6) y los defectos estaban en la lógica, no en el modelo de hilos.
 - **Consecuencias y trade-offs:** gano alcance acotado y cambios pequeños y revisables. Acepto que MVC bloquea un hilo por petición: por eso la llamada a PagosRed lleva timeouts cortos y el acceso a base de datos se limita (D-09, D-12).
 - **Dónde se ve:** `build.gradle`; todo el repositorio desde el commit `15ea8ff`.
+- **Nota:** reemplazado totalmente por D-30: el stack actual es WebFlux, R2DBC y WebClient.
 
 ### D-01 Días de vigencia = hasta − desde + 1
 - **Tema:** diseño
@@ -32,7 +33,7 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** días de vigencia = `ChronoUnit.DAYS.between(desde, hasta) + 1`.
 - **Por qué:** "Vigencia: … ambos días cuentan" y el cálculo manual del área técnica coincide exactamente.
 - **Consecuencias y trade-offs:** las devoluciones cuadran con el área técnica. Gasto: reescribir los valores esperados de las pruebas.
-- **Dónde se ve:** `servicio/CalculadoraDevolucion.java`, `CalculadoraDevolucionTest`; commit `1b182a4`.
+- **Dónde se ve:** `domain/service/CalculadoraDevolucion.java`, `CalculadoraDevolucionTest`; commit `1b182a4`.
 
 ### D-02 Truncar una sola vez, con enteros
 - **Tema:** diseño
@@ -41,7 +42,7 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** aritmética entera con un solo truncamiento al final.
 - **Por qué:** "las fracciones se descartan" se cumple en un solo punto y los montos (millones) caben en `long` sin riesgo. En los ocho casos del enunciado, las tres formas dan el mismo resultado.
 - **Consecuencias y trade-offs:** código corto y fácil de defender. Si el negocio quisiera truncar por pasos, habría que cambiarlo.
-- **Dónde se ve:** `servicio/CalculadoraDevolucion.java`; commit `1b182a4`.
+- **Dónde se ve:** `domain/service/CalculadoraDevolucion.java`; commit `1b182a4`.
 
 ### D-03 Días corridos sin incluir la fecha efectiva
 - **Tema:** diseño
@@ -50,7 +51,7 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** días corridos = `DAYS.between(vigencia_desde, fecha_efectiva)`.
 - **Por qué:** "Días corridos: días de la vigencia anteriores a la fecha efectiva". Con esto C-26-0001 da 101 días corridos y el valor esperado.
 - **Consecuencias y trade-offs:** coincide con el cálculo manual; sin deuda.
-- **Dónde se ve:** `servicio/CalculadoraDevolucion.java`; commit `1b182a4`.
+- **Dónde se ve:** `domain/service/CalculadoraDevolucion.java`; commit `1b182a4`.
 
 ### D-04 Devolución de 0: estado CERRADA
 - **Tema:** diseño
@@ -59,7 +60,7 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** `CERRADA` (valor del enum, no una entidad). El constructor de `Cancelacion` la asigna si el valor es 0. Un POST de devolución sobre una cancelación cerrada responde 422 sin llamar a PagosRed.
 - **Por qué:** el enunciado habla de "cerrar" la cancelación.
 - **Consecuencias y trade-offs:** el estado es explícito y las consultas lo muestran. Se confirmó con el usuario.
-- **Dónde se ve:** `dominio/EstadoCancelacion.java`, `dominio/Cancelacion.java`, `servicio/DevolucionService.java`; commit `aa0ccae`.
+- **Dónde se ve:** `domain/model/EstadoCancelacion.java`, `domain/model/Cancelacion.java`, `application/service/DevolucionService.java`; commit `aa0ccae`.
 
 ### D-05 Revocación: se ignora la fecha efectiva enviada
 - **Tema:** diseño
@@ -68,7 +69,7 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** se ignora la fecha enviada.
 - **Por qué:** "Por revocación de la aseguradora es 10 días calendario después de la fecha de solicitud". Confirmado con el usuario.
 - **Consecuencias y trade-offs:** comportamiento simple y seguro. Un cliente podría creer que su fecha se usó; se ve en la respuesta, que trae la `fecha_efectiva` real.
-- **Dónde se ve:** `servicio/CancelacionService.java`, `CancelacionServiceTest` (C-26-0004 y C-26-0008); commit `aa0ccae`.
+- **Dónde se ve:** `application/service/CancelacionService.java`, `CancelacionServiceTest` (C-26-0004 y C-26-0008); commit `aa0ccae`.
 
 ### D-06 Placa inexistente: 422
 - **Tema:** diseño
@@ -77,7 +78,7 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** 422 con `ReglaNegocioException`.
 - **Por qué:** el contrato es el que usan los portales. Confirmado con el usuario.
 - **Consecuencias y trade-offs:** respeta el contrato. Un portal no distingue "placa mal escrita" de otras razones salvo por el mensaje.
-- **Dónde se ve:** `servicio/CancelacionService.java`; commit `aa0ccae`.
+- **Dónde se ve:** `application/service/CancelacionService.java`; commit `aa0ccae`.
 
 ### D-07 El filtro del GET es sobre fecha de solicitud
 - **Tema:** diseño
@@ -86,7 +87,7 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** `fecha_solicitud`, con ambos extremos incluidos.
 - **Por qué:** "lectura literal": no se cambia lo que el contrato no pide cambiar.
 - **Consecuencias y trade-offs:** sin riesgo de regresión; el índice de la consulta se alinea con esta fecha (Parte 3).
-- **Dónde se ve:** `servicio/ConsultaCancelacionesService.java`, `web/PolizaController.java`.
+- **Dónde se ve:** `application/service/ConsultaCancelacionesService.java`, `infrastructure/adapter/in/web/PolizaController.java`.
 
 ### D-08 Referencia de pago determinista por cancelación
 - **Tema:** patrón
@@ -95,7 +96,7 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** referencia = `DEV` + id sin guiones (10 caracteres), guardada en `referencia_pago` en la reserva, antes de llamar a PagosRed.
 - **Por qué:** con una referencia estable, PagosRed responde 409 con la transferencia existente si se repite y se puede consultar con `GET ?referencia=`. Confirmado con el usuario.
 - **Consecuencias y trade-offs:** idempotencia sin estado extra. Si el id cambiara de formato, habría que revisar el largo máximo de 20.
-- **Dónde se ve:** `servicio/DevolucionService.java` (`referenciaDe`), `integracion/PagosRedClient.java`; commits `8085280` y `8d11144`.
+- **Dónde se ve:** `application/service/DevolucionService.java` (`referenciaDe`), `infrastructure/adapter/out/pagosred/PagosRedClient.java`; commits `8085280` y `8d11144`.
 
 ### D-09 Timeout corto y resultado incierto en vez de reintentos
 - **Tema:** rendimiento
@@ -104,7 +105,7 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** timeout de conexión de 0,5 s y de lectura de 1,5 s, sin reintentos. Un timeout, un 504, un 503 o un 429 dejan la cancelación `EN_PROCESO`.
 - **Por qué:** un 504 no significa que la transferencia no se creó, y los días de nómina PagosRed tarda 8 s: no se puede esperar. Confirmado con el usuario.
 - **Consecuencias y trade-offs:** respuesta rápida y sin duplicados. Deuda: no hay un proceso que reconcilie solo las `EN_PROCESO` (ver "Lo que dejé fuera").
-- **Dónde se ve:** `integracion/PagosRedClient.java`, `application.yml` (`pagosred.timeout-*`); commit `8085280`.
+- **Dónde se ve:** `infrastructure/adapter/out/pagosred/PagosRedClient.java`, `application.yml` (`pagosred.timeout-*`); commit `8085280`.
 
 ### D-10 El beneficiario debe ser el tomador
 - **Tema:** diseño
@@ -113,25 +114,25 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** validar contra `poliza.tomador_documento`; 422 sin reservar ni llamar a PagosRed.
 - **Por qué:** lo dice el glosario (§4.3). Confirmado con el usuario.
 - **Consecuencias y trade-offs:** más seguridad. Si el negocio autoriza terceros, habría que agregar esa regla.
-- **Dónde se ve:** `servicio/DevolucionService.java` (`validarBeneficiarioEsTomador`); commit `8d11144`.
+- **Dónde se ve:** `application/service/DevolucionService.java` (`validarBeneficiarioEsTomador`); commit `8d11144`.
 
 ### D-11 Cifrado AES-GCM con un conversor de JPA
 - **Tema:** seguridad
 - **Contexto:** el documento y la cuenta del beneficiario deben guardarse cifrados (§6, Ley 1581).
 - **Alternativas consideradas:** (1) `AttributeConverter` de JPA con AES-GCM del JDK y clave en una variable de entorno: pro, sin dependencias nuevas y funciona igual en H2 y PostgreSQL; contra, la clave la gestiona el despliegue y no hay rotación. (2) `pgcrypto` en PostgreSQL: pro, cifra en la base; contra, no funciona en H2 (las pruebas) y la clave viaja en las consultas. (3) Jasypt: pro, listo para usar; contra, dependencia nueva para algo que el JDK ya hace.
-- **Decisión:** `CifradoDatosConverter` (AES-GCM, IV aleatorio de 12 bytes, Base64) con `@Convert` en `beneficiario_documento` y `cuenta_numero`; clave en `CANCELACIONES_CLAVE_CIFRADO`; las respuestas y los logs enmascaran con `****` y los últimos 4.
+- **Decisión:** `CifradoDatosConverter` (AES-GCM, IV aleatorio de 12 bytes, Base64) declarado en `META-INF/orm.xml` para `beneficiario_documento` y `cuenta_numero` (antes, con `@Convert`; ver D-28); clave en `CANCELACIONES_CLAVE_CIFRADO`; las respuestas y los logs enmascaran con `****` y los últimos 4.
 - **Por qué:** se cumple el requisito sin dependencias nuevas y es portable. Confirmado con el usuario.
 - **Consecuencias y trade-offs:** datos protegidos en la base. Quedan fuera `poliza.tomador_documento` (en claro) y la rotación de la clave.
-- **Dónde se ve:** `config/CifradoDatosConverter.java`, `dominio/Cancelacion.java`, `dominio/DatosSensibles.java`, `CifradoDatosConverterTest`; commit `1571f01`.
+- **Dónde se ve:** `infrastructure/adapter/out/persistence/CifradoDatosConverter.java`, `domain/model/Cancelacion.java`, `domain/model/DatosSensibles.java`, `CifradoDatosConverterTest`; commit `1571f01`.
 
 ### D-12 Causa raíz del incidente: consulta filtrada y aislada
 - **Tema:** rendimiento
 - **Contexto:** el incidente del 30 de noviembre lo causó `ConsultaCancelacionesService.porPoliza`, que cargaba toda la tabla con `findAll()`.
 - **Alternativas consideradas:** (1) Subir el pool o la memoria: pro, no toca código; contra, es lo que hizo operación a las 08:52 y empeoró todo (120 conexiones posibles contra 100 de la base, y el consumo crece con la tabla, no con la memoria). (2) Paginar el GET: pro, respuestas más pequeñas; contra, cambia el contrato de la sección 4.2 y no arregla el `findAll()`. (3) Un pool de conexiones separado para las consultas: pro, aísla las devoluciones; contra, más configuración, más conexiones contra el límite de 100 y la consulta seguiría leyendo toda la tabla. (4) Consulta filtrada con proyección e índices, más un límite de consultas concurrentes: pro, ataca la causa y protege a las devoluciones; contra, el límite puede responder 503 en picos.
-- **Decisión:** `CancelacionRepository.resumenPorPoliza`: una consulta JPQL con filtro por póliza y rango de fechas, orden por `fecha_solicitud` e `id` y proyección directa a `CancelacionResumen`. Dos índices en `schema.sql`. Un semáforo (`LimiteConsultasConcurrentes`): 5 consultas por réplica y 1 s de espera; si se excede, 503 con `Retry-After: 1`. El pool se queda en 10 por réplica (2 × 10 = 20 de las 100 conexiones).
+- **Decisión:** `CancelacionJpaRepository.resumenPorPoliza`: una consulta JPQL con filtro por póliza y rango de fechas, orden por `fecha_solicitud` e `id` y proyección directa a `CancelacionResumenVista`. Dos índices en `schema.sql`. Un semáforo (`LimiteConsultasConcurrentes`): 5 consultas por réplica y 1 s de espera; si se excede, 503 con `Retry-After: 1`. El pool se queda en 10 por réplica (2 × 10 = 20 de las 100 conexiones).
 - **Por qué:** la causa era cargar toda la tabla (logs 07 y 26). Con la consulta en la base ya no hay nada que cargar, y con el límite siempre quedan 5 conexiones para las devoluciones, que es lo que exige §6.
-- **Consecuencias y trade-offs:** el p95 pasó a 424 ms con 2 millones de filas. En picos algunas consultas reciben 503 y el cliente debe reintentar (riesgo R-10). Decisiones menores del desarrollador: ante empate de fecha se ordena por `id` (el código base no definía el orden); si la póliza no existe se responde `200 []`, igual que antes; el límite se aplica en el controlador, fuera de la transacción, para pedir el permiso antes de tomar una conexión.
-- **Dónde se ve:** `repositorio/CancelacionRepository.java`, `servicio/ConsultaCancelacionesService.java`, `servicio/LimiteConsultasConcurrentes.java`, `web/PolizaController.java`, `web/ManejadorErrores.java`, `schema.sql`, `application.yml`; commits `ed93617` (causa raíz) y `2fc7a5d` (límite). Detalle en `INCIDENTE.md`.
+- **Consecuencias y trade-offs:** el p95 pasó a 424 ms con 2 millones de filas (530 ms después de la reorganización hexagonal, D-27). En picos algunas consultas reciben 503 y el cliente debe reintentar (riesgo R-10). Decisiones menores del desarrollador: ante empate de fecha se ordena por `id` (el código base no definía el orden); si la póliza no existe se responde `200 []`, igual que antes; el límite se aplica en `ConsultaCancelacionesService` (antes, en el controlador), fuera de la transacción, para pedir el permiso antes de tomar una conexión.
+- **Dónde se ve:** `infrastructure/adapter/out/persistence/CancelacionJpaRepository.java`, `application/service/ConsultaCancelacionesService.java`, `application/service/LimiteConsultasConcurrentes.java`, `infrastructure/adapter/in/web/PolizaController.java`, `infrastructure/adapter/in/web/ManejadorErrores.java`, `schema.sql`, `application.yml`; commits `ed93617` (causa raíz) y `2fc7a5d` (límite). Detalle en `INCIDENTE.md`.
 
 ### D-13 Endpoint más exigido y cómo se mide
 - **Tema:** pruebas
@@ -149,7 +150,7 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** `PagosRedContratoTest`, con 10 pruebas: token, 201, 409, 504, timeout, lista vacía, token único, 429, 401 y referencia mayor a 20.
 - **Por qué:** el enunciado pide ajustar el simulador; así el simulador se usa y se prueba a la vez.
 - **Consecuencias y trade-offs:** cero dependencias nuevas. No se prueba contra el PagosRed real.
-- **Dónde se ve:** `src/test/.../integracion/PagosRedContratoTest.java`, `simulador/PagosRedSimuladorController.java`; commits `f96eb20` y `68cf8d2`.
+- **Dónde se ve:** `src/test/.../infrastructure/adapter/out/pagosred/PagosRedContratoTest.java`, `infrastructure/simulador/PagosRedSimuladorController.java`; commits `f96eb20` y `68cf8d2`.
 
 ### D-15 El secreto de PagosRed sale del repositorio
 - **Tema:** seguridad
@@ -164,10 +165,10 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Tema:** patrón
 - **Contexto:** dos peticiones simultáneas (el portal reenvía a los 5 s) leían CALCULADA y las dos llamaban a PagosRed.
 - **Alternativas consideradas:** (1) `UPDATE` condicional (CALCULADA o FALLIDA → EN_PROCESO, guardando la referencia) en una transacción corta, antes de llamar: pro, no mantiene conexiones durante la llamada HTTP y el ganador es atómico; contra, hay que leer el estado actual cuando se pierde la carrera. (2) `@Version` (bloqueo optimista): pro, estándar de JPA; contra, el perdedor falla y hay que reintentar. (3) Bloqueo pesimista mantenido durante la llamada: pro, simple de entender; contra, mantiene la conexión durante la llamada HTTP, que es el defecto que causó el agotamiento del pool.
-- **Decisión:** `CancelacionRepository.reservarPago` (`UPDATE ... WHERE id = :id AND estado IN (CALCULADA, FALLIDA)`).
+- **Decisión:** `CancelacionJpaRepository.reservarPago` (`UPDATE ... WHERE id = :id AND estado IN (CALCULADA, FALLIDA)`).
 - **Por qué:** solo quien actualiza 1 fila llama a PagosRed. Confirmado con el usuario.
 - **Consecuencias y trade-offs:** sin dobles pagos ante concurrencia y sin conexiones retenidas. Quien pierde la carrera devuelve el estado actual.
-- **Dónde se ve:** `repositorio/CancelacionRepository.java`, `servicio/DevolucionService.java`, `DevolucionServiceTest`; commit `8d11144`.
+- **Dónde se ve:** `infrastructure/adapter/out/persistence/CancelacionJpaRepository.java`, `application/service/DevolucionService.java`, `DevolucionServiceTest`; commit `8d11144`.
 
 ### D-17 Estado EN_PROCESO
 - **Tema:** diseño
@@ -176,7 +177,7 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** `EN_PROCESO` en el enum, respuesta "estado del pago" con la referencia; `PAGADA` cuando PagosRed devuelve `id_transferencia`. Confirmado con el usuario.
 - **Por qué:** PagosRed responde `EN_PROCESO` al crear, y la cancelación debe reflejar la incertidumbre.
 - **Consecuencias y trade-offs:** estados más honestos. Hay cancelaciones que quedan `EN_PROCESO` hasta un reenvío.
-- **Dónde se ve:** `dominio/EstadoCancelacion.java`, `servicio/DevolucionService.java`; commit `8d11144`.
+- **Dónde se ve:** `domain/model/EstadoCancelacion.java`, `application/service/DevolucionService.java`; commit `8d11144`.
 
 ### D-18 Commits pequeños en Conventional Commits en español
 - **Tema:** proceso
@@ -194,7 +195,7 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** la opción 1.
 - **Por qué:** un 504 no significa que la transferencia no se creó (§4.2); 400 y 401 sí son rechazos definitivos de la petición.
 - **Consecuencias y trade-offs:** menos falsos fallos. Una FALLIDA siempre se reconcilia antes de reintentar.
-- **Dónde se ve:** `integracion/PagosRedClient.java`, `servicio/DevolucionService.java`; commits `8085280` y `8d11144`.
+- **Dónde se ve:** `infrastructure/adapter/out/pagosred/PagosRedClient.java`, `application/service/DevolucionService.java`; commits `8085280` y `8d11144`.
 
 ### D-20 X-Request-Id solo para rastrear
 - **Tema:** patrón
@@ -203,7 +204,7 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** se lee, se valida con `[A-Za-z0-9-]{1,64}` (evita inyectar saltos de línea en los logs) y va al MDC; no es llave.
 - **Por qué:** §6: "una cancelación genera como máximo una transferencia".
 - **Consecuencias y trade-offs:** logs correlacionables y idempotencia independiente del portal.
-- **Dónde se ve:** `web/CancelacionController.java`, `application.yml` (patrón del log); commit `1571f01`.
+- **Dónde se ve:** `infrastructure/adapter/in/web/CancelacionController.java`, `application.yml` (patrón del log); commit `1571f01`.
 
 ### D-21 Token OAuth en caché
 - **Tema:** rendimiento
@@ -212,7 +213,7 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** caché en memoria con `synchronized` en `obtenerToken`. Un 429 al pedir el token deja la cancelación EN_PROCESO, sin reintentar.
 - **Por qué:** el límite de 10 por minuto y los picos de nómina.
 - **Consecuencias y trade-offs:** con 2 réplicas hay 2 cachés (2 tokens): sigue lejos del límite. Si el token se revoca, falla hasta que vence la caché.
-- **Dónde se ve:** `integracion/PagosRedClient.java`, `PagosRedContratoTest`; commit `8085280`.
+- **Dónde se ve:** `infrastructure/adapter/out/pagosred/PagosRedClient.java`, `PagosRedContratoTest`; commit `8085280`.
 
 ### D-22 Reenvío de una cancelación EN_PROCESO sin transferencia en PagosRed
 - **Tema:** patrón
@@ -221,7 +222,7 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** opción 1. Si el `GET` falla, se responde el estado actual sin enviar nada.
 - **Por qué:** la referencia fija es la llave de idempotencia del lado de PagosRed.
 - **Consecuencias y trade-offs:** cierra el bloqueo detectado en la revisión. Si PagosRed no aplicara el 409, podría haber duplicados.
-- **Dónde se ve:** `servicio/DevolucionService.java`, `DevolucionServiceTest`, `PagosRedContratoTest`; commit `8d11144`.
+- **Dónde se ve:** `application/service/DevolucionService.java`, `DevolucionServiceTest`, `PagosRedContratoTest`; commit `8d11144`.
 
 ### D-23 El reenvío usa el beneficiario y la cuenta de la solicitud actual
 - **Tema:** diseño
@@ -230,7 +231,7 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Decisión:** la solicitud actual. El beneficiario siempre se valida contra el tomador. Si PagosRed ya tiene la transferencia, el 409 devuelve la original, así que la nueva cuenta no se usa.
 - **Por qué:** es la lectura más simple y el control (tomador + una transferencia máxima) acota el riesgo.
 - **Consecuencias y trade-offs:** queda como hallazgo medio y como riesgo: un reenvío con otra cuenta puede cambiar el destino mientras no exista la transferencia.
-- **Dónde se ve:** `servicio/DevolucionService.java`; commit `8d11144`.
+- **Dónde se ve:** `application/service/DevolucionService.java`; commit `8d11144`.
 
 ### D-24 Entorno local con un carácter no ASCII en la ruta
 - **Tema:** proceso
@@ -259,6 +260,44 @@ Inicio: 20:10 · Fin de la Parte 1: 20:35 · Fin: 21:09
 - **Consecuencias y trade-offs:** una errata visible a cambio de una historia estable.
 - **Dónde se ve:** `git log` (`1571f01`).
 
+### D-27 Arquitectura hexagonal sobre Spring MVC y JPA
+- **Tema:** arquitectura
+- **Contexto:** a las 21:24, ya cerradas las tres partes, el usuario pidió organizar el servicio con arquitectura hexagonal.
+- **Alternativas consideradas:** (1) Dejar las capas tal como venían (`config, dominio, repositorio, servicio, integracion, web, simulador`): pro, no se mueve ningún archivo; contra, los servicios dependen de clases concretas de Spring Data y de HTTP. (2) Puertos mínimos, solo para PagosRed y los repositorios: pro, menos archivos; contra, el controlador seguiría conociendo los servicios. (3) Hexagonal completa con reactivo: pro, es el estándar de referencia; contra, mezcla dos cambios grandes a la vez (ver D-30). (4) Hexagonal completa sobre MVC y JPA (elegida).
+- **Decisión:** tres capas. `domain` (`model`, `service`, `exception`), `application` (`port/in` con los casos de uso, `port/out` con los puertos de salida, `service` con su implementación) e `infrastructure` (`adapter/in/web`, `adapter/out/persistence`, `adapter/out/pagosred`, `config`, `simulador`). Decidida por el usuario.
+- **Por qué:** el servicio queda separado por responsabilidades y las reglas de negocio se prueban sin Spring ni base de datos (las pruebas de servicio usan mocks de los puertos de salida).
+- **Consecuencias y trade-offs:** se mueven todos los archivos y esto se aleja del "no reescribir el servicio" del enunciado (§1). Se acepta porque el comportamiento no cambia (mismos endpoints, JSON, códigos y reglas) y las 68 pruebas existentes sirven de red; se repitieron además la regresión HTTP y la medición de rendimiento. Desviaciones aceptadas: los repositorios de Spring Data implementan directamente los puertos de salida (no hay clases adaptadoras aparte); el límite de consultas concurrentes (D-12) pasó del controlador a `ConsultaCancelacionesService`, porque los controladores no pueden usar `application.service`; por lo mismo `ConsultaSaturadaException` quedó en `application.port.in`.
+- **Dónde se ve:** el árbol de paquetes en `README.md`; commit `3fb7bd0`.
+
+### D-28 Las entidades del dominio conservan jakarta.persistence
+- **Tema:** arquitectura
+- **Contexto:** hay que decidir si el dominio es puro o si puede tener las anotaciones de JPA.
+- **Alternativas consideradas:** (1) Un modelo JPA separado en infraestructura con mappers hacia el dominio: pro, dominio sin dependencias de persistencia; contra, el doble de clases y más riesgo de errores en poco tiempo. (2) Entidades con anotaciones `jakarta.persistence` en el dominio y los servicios con `@Service`, `@Transactional` y `TransactionTemplate` de Spring (elegida).
+- **Decisión:** la opción 2, por pragmatismo y por tiempo. Para que el dominio no importe nada de `infrastructure`, la conversión de cifrado de `beneficiarioDocumento` y `cuentaNumero` se declara en `META-INF/orm.xml` y no con `@Convert` en la entidad.
+- **Por qué:** es lo que cabía en el tiempo sin cambiar el comportamiento.
+- **Consecuencias y trade-offs:** el dominio depende de la API de persistencia (`jakarta.persistence`), no de Spring. Si se cambiara de tecnología de acceso a datos habría que tocar las entidades.
+- **Dónde se ve:** `domain/model/Cancelacion.java`, `src/main/resources/META-INF/orm.xml`, `CifradoDatosConverterTest`; commit `3fb7bd0`.
+
+### D-29 ArchUnit como dependencia nueva de prueba
+- **Tema:** dependencias
+- **Contexto:** las reglas de dependencia entre capas deben cumplirse siempre, no solo cuando alguien las recuerda.
+- **Alternativas consideradas:** (1) Revisión manual: pro, sin dependencia; contra, se olvida y no falla el build. (2) Módulos Gradle separados por capa: pro, el compilador impide la dependencia; contra, reorganiza el build y se aleja más del código base. (3) ArchUnit (elegida): pro, una prueba que corre con `./gradlew test`; contra, una dependencia más.
+- **Decisión:** `com.tngtech.archunit:archunit-junit5:1.3.0` solo para pruebas. No está en el BOM de Spring Boot, por eso lleva versión explícita. La prueba `ArquitecturaHexagonalTest` tiene 4 reglas.
+- **Por qué:** la dependencia es solo de prueba y no afecta el código que se ejecuta.
+- **Consecuencias y trade-offs:** una dependencia de prueba más que mantener. La prueba excluye las clases de prueba con una opción propia (`SinClasesDePrueba`) además de `DoNotIncludeTests`.
+- **Dónde se ve:** `build.gradle`, `src/test/java/co/cordillera/cancelaciones/architecture/ArquitecturaHexagonalTest.java`; commit `364101b`.
+
+### D-30 Migración a WebFlux + R2DBC + WebClient
+- **Estado:** Hecho.
+- **Tema:** arquitectura
+- **Contexto:** el usuario pidió llevar el servicio a programación reactiva.
+- **Alternativas consideradas:** (1) Hacerlo en una rama aparte: pro, `main` queda estable; contra, más lento de integrar. (2) Solo documentarlo: pro, sin riesgo; contra, no cambia nada. (3) Migrar en `main` ahora: pro, es lo que pidió el usuario; contra, riesgo de no terminar y de tener que revertir. (4) WebFlux con JPA: descartada, porque JPA bloquea el hilo del event loop.
+- **Decisión:** el usuario eligió la opción 3 (WebFlux, R2DBC y WebClient sobre la estructura hexagonal de D-27).
+- **Resultado:** el servicio quedó en WebFlux, R2DBC (H2) y WebClient, sin `.block()`, sobre la misma estructura hexagonal. Dependencias nuevas: `spring-boot-starter-webflux`, `spring-boot-starter-data-r2dbc`, `r2dbc-h2` y `reactor-test` (pruebas). Los puertos devuelven `Mono` y `Flux`; el `UPDATE` condicional devuelve `Mono<Integer>`. Hay 75 pruebas en verde (StepVerifier y WebTestClient) y 5 reglas de ArchUnit que prohíben servlet, MVC, `jakarta.persistence`, `java.sql` y `RestTemplate` en `src/main`.
+- **Trade-off:** hoy el servicio **no cumple** el p95 de 600 ms del enunciado (§6). Medición reactiva: p95 de 1.289 a 1.587 ms con 200.000 filas, y p95 de 2.242 ms con 28 respuestas 503 en la última corrida. La versión MVC (commit `364101b`) daba 530 ms con 2 millones de filas. El usuario detuvo el ajuste de rendimiento.
+- **Hipótesis (sin comprobar):** el driver `r2dbc-h2`, el mapeo y la serialización de 15.000 filas por respuesta, y el límite de 5 consultas simultáneas. Siguiente paso: perfilar y medir con el driver R2DBC de PostgreSQL.
+- **Pendiente conocido:** el `X-Request-Id` no aparece en los logs (baja abierta). `Cancelacion` conserva en memoria la referencia a `Vehiculo` y `Poliza` (aceptado).
+
 ## Qué probé, qué no y por qué
 
 Todas las pruebas se ejecutan con un solo comando: `./gradlew test` (Windows: `.\gradlew.bat test`). Las pruebas siguen el patrón AAA y se nombran `debe..._cuando...`.
@@ -270,6 +309,8 @@ Todas las pruebas se ejecutan con un solo comando: `./gradlew test` (Windows: `.
 | Parte 1 | 31 | `CalculadoraDevolucionTest` (9), `CancelacionServiceTest` (12) y `CancelacionControllerTest` (10): los casos C-26-0001 a C-26-0008, límites de fechas, una sola cancelación por vigencia, 400 y 422 |
 | Partes 1 y 2 | 60 en total | Se suman `PagosRedContratoTest` (10), `DevolucionServiceTest` (12), `DevolucionFlujoTest` (3) y `CifradoDatosConverterTest` (4) |
 | Parte 3 | 68 en total con `./gradlew test` (8 nuevas) y 1 de rendimiento | Se suman `ConsultaCancelacionesServiceTest` (4), `LimiteConsultasConcurrentesTest` (3) y `PolizaControllerTest` (1, el 503). La de rendimiento (`./gradlew rendimiento`) mide el p95 con 2.000.001 filas y 25 concurrentes: 424 ms frente a un máximo de 600 ms |
+| Migración reactiva (D-30) | 75 en total con `./gradlew test` | Pruebas con StepVerifier y WebTestClient y 5 reglas de ArchUnit. Rendimiento: **no cumple**, p95 de 1.289 a 1.587 ms con 200.000 filas y de 2.242 ms con 28 respuestas 503 en la última corrida (la versión MVC daba 530 ms con 2 millones) |
+| Reorganización hexagonal (D-27) | 72 en total con `./gradlew test` | Las 68 anteriores, movidas o ajustadas sin cambiar lo que verifican, más 4 reglas de `ArquitecturaHexagonalTest` (ArchUnit). Se repitió `./gradlew rendimiento`: p95 de 530 ms frente a un máximo de 600 ms. Regresión HTTP a mano contra la aplicación levantada |
 
 - Contrato de PagosRed contra el simulador: 201, 409 con la transferencia existente, 504 que queda registrada, timeout de lectura, lista vacía, un solo token para varias transferencias, 429 de token, 401 y referencia mayor a 20.
 - Idempotencia: pago repetido, reenvío con la misma referencia, `EN_PROCESO` con y sin transferencia en PagosRed, GET que falla, FALLIDA que se reconcilia, y una prueba de flujo completo con una sola transferencia.
@@ -290,13 +331,15 @@ Todas las pruebas se ejecutan con un solo comando: `./gradlew test` (Windows: `.
 
 - **Implementar `POST /cancelaciones/{id}/reversion`:** el enunciado (§5.3) pide solo la guía. Está en `GUIA-EXTENSION.md`.
 - **Interfaz gráfica, nube, autenticación real, endpoints o entidades nuevas:** el enunciado dice que no se espera (§1).
-- **Migrar a WebFlux, R2DBC o a otra arquitectura, o reescribir el servicio:** lo prohíbe el enunciado (§1 y §6).
+- **Reescribir el servicio desde cero:** lo prohíbe el enunciado (§1). Migrar a WebFlux y R2DBC se pidió después y se hizo (D-30). Las filas de la tabla de pruebas anteriores a esa migración describen las versiones MVC y JPA, que quedan en la historia.
 - **Un proceso programado que reconcilie las cancelaciones `EN_PROCESO`:** el enunciado no lo pide; hoy la reconciliación ocurre cuando se vuelve a llamar al POST de devolución. Queda como riesgo y como mejora.
 - **Paginación del GET:** cambiaría el contrato de la sección 4.2.
 - **Cargar C-26-0002 a C-26-0008 en `data.sql`:** el enunciado dice que `data.sql` solo trae C-26-0001; esos casos se cubren con pruebas.
 
 ## Si tuviera más tiempo
 
+- Ajustar el p95 reactivo: perfilar, medir con el driver R2DBC de PostgreSQL y revisar el mapeo y la serialización de las 15.000 filas.
+- Hacer que el `X-Request-Id` llegue a los logs con el contexto de Reactor.
 - Rotar el secreto de PagosRed y gestionar la clave de cifrado en un gestor de secretos, con rotación.
 - Un proceso programado que reconcilie las cancelaciones `EN_PROCESO` y `FALLIDA` con PagosRed y alerte si pasan de un tiempo.
 - Probar contra PostgreSQL 16 real con Testcontainers: planes de consulta, el pool y la restricción única.

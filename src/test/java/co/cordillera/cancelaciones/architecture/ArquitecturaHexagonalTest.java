@@ -35,6 +35,13 @@ class ArquitecturaHexagonalTest {
             .should().dependOnClassesThat()
             .resideInAnyPackage("..infrastructure.adapter.out.pagosred..", "org.springframework.data..");
 
+    @ArchTest
+    static final ArchRule nadaDependeDeTecnologiasBloqueantes = noClasses()
+            .should().dependOnClassesThat()
+            .resideInAnyPackage("org.springframework.web.servlet..", "jakarta.servlet..", "jakarta.persistence..",
+                    "java.sql..", "org.springframework.jdbc..")
+            .orShould().dependOnClassesThat().haveFullyQualifiedName("org.springframework.web.client.RestTemplate");
+
     public static final class SinClasesDePrueba implements ImportOption {
 
         @Override

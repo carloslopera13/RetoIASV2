@@ -4,9 +4,9 @@ import co.cordillera.cancelaciones.application.port.in.CancelacionResumenVista;
 import co.cordillera.cancelaciones.application.port.in.ConsultarCancelacionesUseCase;
 import co.cordillera.cancelaciones.application.port.out.CancelacionRepositoryPort;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
 
 import java.time.LocalDate;
-import java.util.List;
 
 @Service
 public class ConsultaCancelacionesService implements ConsultarCancelacionesUseCase {
@@ -21,7 +21,7 @@ public class ConsultaCancelacionesService implements ConsultarCancelacionesUseCa
     }
 
     @Override
-    public List<CancelacionResumenVista> porPoliza(String numeroPoliza, LocalDate desde, LocalDate hasta) {
+    public Flux<CancelacionResumenVista> porPoliza(String numeroPoliza, LocalDate desde, LocalDate hasta) {
         return limiteConsultas.ejecutar(() -> cancelacionRepository.resumenPorPoliza(numeroPoliza, desde, hasta));
     }
 }
