@@ -35,3 +35,25 @@ tasks.named('test') {
 tasks.named('bootRun') {
     systemProperty 'spring.profiles.active', System.getProperty('spring.profiles.active', 'local')
 }
+
+tasks.named('test') {
+    useJUnitPlatform {
+        excludeTags 'rendimiento'
+    }
+}
+
+tasks.register('rendimiento', Test) {
+    description = 'Mide el p95 de GET /polizas/{numero}/cancelaciones con 25 consultas concurrentes (D-13)'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'rendimiento'
+    }
+    maxHeapSize = '3g'
+    systemProperty 'rendimiento.filas', System.getProperty('rendimiento.filas', '2000000')
+    testLogging {
+        showStandardStreams = true
+    }
+    outputs.upToDateWhen { false }
+}
