@@ -32,11 +32,11 @@ CREATE TABLE cancelacion (
     valor_devolucion       BIGINT,
     estado                 VARCHAR(12)  NOT NULL,
     beneficiario_tipo_doc  VARCHAR(3),
-    beneficiario_documento VARCHAR(20),
+    beneficiario_documento VARCHAR(128),
     beneficiario_nombre    VARCHAR(255),
     cuenta_banco           VARCHAR(40),
     cuenta_tipo            VARCHAR(10),
-    cuenta_numero          VARCHAR(20),
+    cuenta_numero          VARCHAR(128),
     referencia_pago        VARCHAR(20),
     id_transferencia       VARCHAR(30),
     CONSTRAINT uk_cancelacion_placa_vigencia UNIQUE (placa, vigencia_desde)

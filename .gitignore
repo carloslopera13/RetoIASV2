@@ -3,3 +3,10 @@ build/
 .idea/
 *.iml
 out/
+
+# Secretos locales
+.env
+*.pem
+*.key
+*.p12
+*.jks

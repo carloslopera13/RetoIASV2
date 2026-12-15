@@ -1,6 +1,8 @@
 package co.cordillera.cancelaciones.dominio;
 
+import co.cordillera.cancelaciones.config.CifradoDatosConverter;
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -47,7 +49,8 @@ public class Cancelacion {
     @Column(name = "beneficiario_tipo_doc", length = 3)
     private String beneficiarioTipoDocumento;
 
-    @Column(name = "beneficiario_documento", length = 20)
+    @Convert(converter = CifradoDatosConverter.class)
+    @Column(name = "beneficiario_documento", length = 128)
     private String beneficiarioDocumento;
 
     @Column(name = "beneficiario_nombre")
@@ -59,7 +62,8 @@ public class Cancelacion {
     @Column(name = "cuenta_tipo", length = 10)
     private String cuentaTipo;
 
-    @Column(name = "cuenta_numero", length = 20)
+    @Convert(converter = CifradoDatosConverter.class)
+    @Column(name = "cuenta_numero", length = 128)
     private String cuentaNumero;
 
     @Column(name = "referencia_pago", length = 20)
@@ -91,6 +95,11 @@ public class Cancelacion {
         this.cuentaBanco = banco;
         this.cuentaTipo = tipoCuenta;
         this.cuentaNumero = numeroCuenta;
+    }
+
+    public void reservarPago(String referencia) {
+        this.referenciaPago = referencia;
+        this.estado = EstadoCancelacion.EN_PROCESO;
     }
 
     public void marcarPagada(String referencia, String idTransferencia) {

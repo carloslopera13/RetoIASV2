@@ -1,6 +1,7 @@
 package co.cordillera.cancelaciones.web.dto;
 
 import co.cordillera.cancelaciones.dominio.Cancelacion;
+import co.cordillera.cancelaciones.dominio.DatosSensibles;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -25,6 +26,7 @@ public record CancelacionRespuesta(
         return new CancelacionRespuesta(c.getId(), c.getVehiculo().getPlaca(),
                 c.getVehiculo().getPoliza().getNumero(), c.getMotivo().name(), c.getFechaSolicitud(),
                 c.getFechaEfectiva(), c.getValorDevolucion(), c.getEstado().name(),
-                c.getBeneficiarioDocumento(), c.getCuentaNumero(), c.getReferenciaPago(), c.getIdTransferencia());
+                DatosSensibles.enmascarar(c.getBeneficiarioDocumento()), DatosSensibles.enmascarar(c.getCuentaNumero()),
+                c.getReferenciaPago(), c.getIdTransferencia());
     }
 }

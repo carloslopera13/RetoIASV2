@@ -1,0 +1,4 @@
+# Las pruebas usan el perfil local: simulador de PagosRed y clave de cifrado de prueba NO productiva.
+spring:
+  profiles:
+    active: local

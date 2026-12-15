@@ -8,6 +8,7 @@ spring:
     hikari:
       maximum-pool-size: 10
   jpa:
+    open-in-view: false
     hibernate:
       ddl-auto: none
     properties:
@@ -23,7 +24,9 @@ server:
 pagosred:
   base-url: http://localhost:8080/simulador/pagosred
   client-id: cancelaciones-autos
-  client-secret: Kq7pR-2026-cordillera-prd
+  client-secret: ${PAGOSRED_CLIENT_SECRET:}
+  timeout-conexion: 500ms
+  timeout-lectura: 1500ms
 
 management:
   endpoints:
@@ -33,4 +36,10 @@ management:
 
 logging:
   level:
-    co.cordillera: DEBUG
+    co.cordillera: INFO
+  pattern:
+    level: "%5p [x-request-id=%X{requestId:-}]"
+
+cancelaciones:
+  cifrado:
+    clave: ${CANCELACIONES_CLAVE_CIFRADO}

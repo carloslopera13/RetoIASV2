@@ -1,5 +1,6 @@
 package co.cordillera.cancelaciones.integracion;
 
+import co.cordillera.cancelaciones.dominio.DatosSensibles;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 public record TransferenciaRequest(
@@ -13,12 +14,25 @@ public record TransferenciaRequest(
             @JsonProperty("tipo_documento") String tipoDocumento,
             @JsonProperty("numero_documento") String numeroDocumento,
             String nombre) {
+
+        @Override
+        public String toString() {
+            return "Beneficiario[tipoDocumento=" + tipoDocumento + ", numeroDocumento="
+                    + DatosSensibles.enmascarar(numeroDocumento) + "]";
+        }
     }
 
     public record Cuenta(String banco, String tipo, String numero) {
+
+        @Override
+        public String toString() {
+            return "Cuenta[banco=" + banco + ", tipo=" + tipo + ", numero=" + DatosSensibles.enmascarar(numero) + "]";
+        }
     }
 
-    public TransferenciaRequest conReferencia(String nuevaReferencia) {
-        return new TransferenciaRequest(nuevaReferencia, beneficiario, cuenta, valor, concepto);
+    @Override
+    public String toString() {
+        return "TransferenciaRequest[referencia=" + referencia + ", beneficiario=" + beneficiario
+                + ", cuenta=" + cuenta + ", valor=" + valor + "]";
     }
 }

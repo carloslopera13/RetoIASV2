@@ -6,17 +6,24 @@ import co.cordillera.cancelaciones.web.dto.CancelacionRespuesta;
 import co.cordillera.cancelaciones.web.dto.SolicitudCancelacion;
 import co.cordillera.cancelaciones.web.dto.SolicitudDevolucion;
 import jakarta.validation.Valid;
+import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.regex.Pattern;
+
 @RestController
 @RequestMapping("/cancelaciones")
 public class CancelacionController {
+
+    static final String CLAVE_MDC_REQUEST_ID = "requestId";
+    private static final Pattern REQUEST_ID_VALIDO = Pattern.compile("[A-Za-z0-9-]{1,64}");
 
     private final CancelacionService cancelacionService;
     private final DevolucionService devolucionService;
@@ -33,7 +40,15 @@ public class CancelacionController {
     }
 
     @PostMapping("/{id}/devolucion")
-    public CancelacionRespuesta pagar(@PathVariable String id, @Valid @RequestBody SolicitudDevolucion solicitud) {
-        return CancelacionRespuesta.de(devolucionService.pagar(id, solicitud));
+    public CancelacionRespuesta pagar(@PathVariable String id, @Valid @RequestBody SolicitudDevolucion solicitud,
+                                      @RequestHeader(value = "X-Request-Id", required = false) String requestId) {
+        if (requestId != null && REQUEST_ID_VALIDO.matcher(requestId).matches()) {
+            MDC.put(CLAVE_MDC_REQUEST_ID, requestId);
+        }
+        try {
+            return CancelacionRespuesta.de(devolucionService.pagar(id, solicitud));
+        } finally {
+            MDC.remove(CLAVE_MDC_REQUEST_ID);
+        }
     }
 }
