@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.client.RestTemplateBuilder;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -12,84 +13,126 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.util.UriComponentsBuilder;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 import java.util.Map;
-import java.util.UUID;
+import java.util.Optional;
 
 /**
  * Cliente del sistema de transferencias PagosRed ACH.
+ * Sin reintentos en la petición: la referencia es determinista y la reconciliación se hace con GET ?referencia.
  */
 @Component
 public class PagosRedClient {
 
     private static final Logger log = LoggerFactory.getLogger(PagosRedClient.class);
-    private static final int MAX_INTENTOS = 3;
+    private static final Duration MARGEN_EXPIRACION_TOKEN = Duration.ofSeconds(60);
 
     private final RestTemplate restTemplate;
     private final String baseUrl;
     private final String clientId;
     private final String clientSecret;
+    private final Clock reloj;
+
+    private String tokenVigente;
+    private Instant renovarTokenEn = Instant.MIN;
 
     public PagosRedClient(RestTemplateBuilder builder,
                           @Value("${pagosred.base-url}") String baseUrl,
                           @Value("${pagosred.client-id}") String clientId,
-                          @Value("${pagosred.client-secret}") String clientSecret) {
+                          @Value("${pagosred.client-secret}") String clientSecret,
+                          @Value("${pagosred.timeout-conexion:500ms}") Duration timeoutConexion,
+                          @Value("${pagosred.timeout-lectura:1500ms}") Duration timeoutLectura,
+                          Clock reloj) {
         this.restTemplate = builder
-                .setConnectTimeout(Duration.ofSeconds(5))
-                .setReadTimeout(Duration.ofSeconds(30))
+                .setConnectTimeout(timeoutConexion)
+                .setReadTimeout(timeoutLectura)
                 .build();
         this.baseUrl = baseUrl;
         this.clientId = clientId;
         this.clientSecret = clientSecret;
+        this.reloj = reloj;
     }
 
-    public TransferenciaResponse transferir(TransferenciaRequest solicitud) {
-        PagosRedException ultimoError = null;
-        for (int intento = 1; intento <= MAX_INTENTOS; intento++) {
-            String referencia = nuevaReferencia();
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.setBearerAuth(obtenerToken());
-            headers.set("Idempotency-Key", UUID.randomUUID().toString());
-            try {
-                return restTemplate.exchange(baseUrl + "/v1/transferencias", HttpMethod.POST,
-                        new HttpEntity<>(solicitud.conReferencia(referencia), headers),
-                        TransferenciaResponse.class).getBody();
-            } catch (HttpClientErrorException.Conflict e) {
-                throw new PagosRedException("PagosRed rechazó la referencia " + referencia, referencia, e);
-            } catch (RestClientException e) {
-                ultimoError = new PagosRedException("Falló la transferencia en el intento " + intento, referencia, e);
-                log.warn("PagosRed falló en el intento {} de {}: {}", intento, MAX_INTENTOS, e.getMessage());
-                esperar(intento);
-            }
+    public ResultadoTransferencia transferir(TransferenciaRequest solicitud) {
+        try {
+            TransferenciaResponse creada = restTemplate.exchange(baseUrl + "/v1/transferencias", HttpMethod.POST,
+                    new HttpEntity<>(solicitud, cabecerasJson()), TransferenciaResponse.class).getBody();
+            log.info("PagosRed POST /v1/transferencias 201 referencia={} id_transferencia={}",
+                    solicitud.referencia(), creada == null ? null : creada.idTransferencia());
+            return creada == null ? ResultadoTransferencia.incierta() : ResultadoTransferencia.confirmada(creada);
+        } catch (HttpClientErrorException.Conflict e) {
+            TransferenciaResponse existente = e.getResponseBodyAs(TransferenciaResponse.class);
+            log.info("PagosRed POST /v1/transferencias 409 referencia={} id_transferencia={}",
+                    solicitud.referencia(), existente == null ? null : existente.idTransferencia());
+            return existente == null ? ResultadoTransferencia.incierta() : ResultadoTransferencia.confirmada(existente);
+        } catch (HttpClientErrorException.BadRequest | HttpClientErrorException.Unauthorized e) {
+            log.warn("PagosRed rechazó la transferencia referencia={} estado={}", solicitud.referencia(), e.getStatusCode().value());
+            return ResultadoTransferencia.rechazada();
+        } catch (HttpClientErrorException | HttpServerErrorException e) {
+            log.warn("PagosRed respondió {} referencia={}: queda EN_PROCESO", e.getStatusCode().value(), solicitud.referencia());
+            return ResultadoTransferencia.incierta();
+        } catch (RestClientException | PagosRedException e) {
+            log.warn("PagosRed sin respuesta referencia={} ({}): queda EN_PROCESO",
+                    solicitud.referencia(), e.getClass().getSimpleName());
+            return ResultadoTransferencia.incierta();
         }
-        throw ultimoError;
     }
 
-    private String nuevaReferencia() {
-        return ("DEV" + UUID.randomUUID().toString().replace("-", "")).substring(0, 20);
+    /**
+     * Consulta las transferencias con la referencia. Lanza PagosRedException si PagosRed no responde.
+     */
+    public Optional<TransferenciaResponse> buscarPorReferencia(String referencia) {
+        String url = UriComponentsBuilder.fromHttpUrl(baseUrl + "/v1/transferencias")
+                .queryParam("referencia", referencia).toUriString();
+        try {
+            List<TransferenciaResponse> lista = restTemplate.exchange(url, HttpMethod.GET,
+                    new HttpEntity<>(cabecerasJson()),
+                    new ParameterizedTypeReference<List<TransferenciaResponse>>() { }).getBody();
+            return lista == null ? Optional.empty() : lista.stream().findFirst();
+        } catch (RestClientException e) {
+            throw new PagosRedException("No fue posible consultar la referencia en PagosRed", referencia, e);
+        }
     }
 
-    @SuppressWarnings("unchecked")
-    private String obtenerToken() {
+    private HttpHeaders cabecerasJson() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setBearerAuth(obtenerToken());
+        return headers;
+    }
+
+    synchronized String obtenerToken() {
+        Instant ahora = reloj.instant();
+        if (tokenVigente != null && ahora.isBefore(renovarTokenEn)) {
+            return tokenVigente;
+        }
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
         headers.setBasicAuth(clientId, clientSecret);
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("grant_type", "client_credentials");
-        Map<String, Object> respuesta = restTemplate.postForObject(baseUrl + "/oauth/token",
-                new HttpEntity<>(form, headers), Map.class);
-        return (String) respuesta.get("access_token");
-    }
-
-    private void esperar(int intento) {
+        Map<String, Object> respuesta;
         try {
-            Thread.sleep(1000L * intento);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            respuesta = restTemplate.exchange(baseUrl + "/oauth/token", HttpMethod.POST,
+                    new HttpEntity<>(form, headers), new ParameterizedTypeReference<Map<String, Object>>() { }).getBody();
+        } catch (RestClientException e) {
+            throw new PagosRedException("No fue posible obtener el token de PagosRed", null, e);
         }
+        if (respuesta == null || respuesta.get("access_token") == null) {
+            throw new PagosRedException("PagosRed no devolvió token", null, null);
+        }
+        long expiraEn = respuesta.get("expires_in") instanceof Number n ? n.longValue() : 0L;
+        tokenVigente = (String) respuesta.get("access_token");
+        renovarTokenEn = ahora.plusSeconds(expiraEn).minus(MARGEN_EXPIRACION_TOKEN);
+        log.info("PagosRed POST /oauth/token 200 expires_in={}", expiraEn);
+        return tokenVigente;
     }
 }
